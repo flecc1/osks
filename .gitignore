@@ -1,0 +1,53 @@
+# Кэш компиляции Python (байт-код)
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Виртуальные окружения
+.venv/
+venv/
+ENV/
+env/
+
+# Переменные окружения и секреты
+.env
+.env.*
+!.env.example
+
+# Конфигурации редакторов и IDE
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+
+# Логи, тесты и отчеты о покрытии кода
+*.log
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.noscript/
+
+# Сборка пакетов, дистрибутивы
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Специфичное для операционных систем
+.DS_Store
+Thumbs.db
