@@ -109,8 +109,11 @@ errors = 0
 for bits in (5, 6, 7, 8):
     mask = (1 << bits) - 1
     for _ in range(100):
-        alphabet = b"abcXYZ 0123456789-450501-2\n"
-        data = bytes(rnd.choice(alphabet) for _ in range(rnd.randint(1, 500)))
+        # Текст из кусков, в т.ч. целый флаг, его начало и "почти флаг"
+        # (одна ошибка превращает ',' в '-' и даёт ложный флаг).
+        chunks = [b"abc", b"XYZ ", b"0123", b"450501-2", b"450501-",
+                  b"450501,2", b"4505", b"\n"]
+        data = b"".join(rnd.choice(chunks) for _ in range(rnd.randint(1, 80)))
         got = bytearray()
         events = queue.Queue()
         app = SimpleNamespace(received_events=events,
@@ -129,6 +132,18 @@ for bits in (5, 6, 7, 8):
         good &= bytes(got) == bytes(b & mask for b in data) and not bad_events
 check("Кадры с ошибкой в каждом кадре приняты без искажений", good,
       f"внесено ошибок: {errors}")
+
+# 6а. Байты стаффинга не искажаются: текст с флагом внутри, 2000 попыток
+m.ERROR_PROBABILITY = 1.0
+frame = m.build_frames(b"ab450501-2cd\n", 255)[0]
+protected = {frame.data_wire_pos[j] for j in frame.data_stuffed}
+stuff_pos = {i for i, b in enumerate(frame.wire) if b == m.STUFF_BYTE}
+good = len(frame.data_stuffed) == 7
+for _ in range(2000):
+    wire, _shown, _e = m.emulate_error(frame, 8)
+    changed = {i for i in range(len(wire)) if wire[i] != frame.wire[i]}
+    good &= len(changed) == 1 and not (changed & (protected | stuff_pos))
+check("Байты '450501-' перед стаффингом и байт 0x1B не искажаются", good)
 
 # 7. Вероятность ошибки ~20 %
 m.ERROR_PROBABILITY = 0.20

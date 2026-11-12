@@ -234,8 +234,14 @@ def emulate_error(frame, bits):
 
     С вероятностью ERROR_PROBABILITY инвертируется один случайный бит
     (из bits передаваемых) в одном случайном байте поля Data кадра, уже
-    прошедшего стаффинг. Байты, вставленные стаффингом, данными не
-    являются и не искажаются.
+    прошедшего стаффинг.
+
+    Не искажаются байты, участвующие в стаффинге: вставленный байт 0x1B
+    и байты данных "450501-", после которых он вставлен. Ошибка в них
+    ломает не данные, а разбиение на кадры (приёмник не находит/находит
+    лишний стаффинг) - от этого код Хэмминга, защищающий только поле Data,
+    помочь не может. По той же причине ошибка не должна образовать в
+    данных ложный флаг - это проверяется разбором искажённого кадра.
     Возвращает (байты для линии, поля для окна состояния, описание|None).
     """
     wire = bytearray(frame.wire)
@@ -243,9 +249,22 @@ def emulate_error(frame, bits):
     if random.random() >= ERROR_PROBABILITY:
         return bytes(wire), shown, None
 
-    byte_no = random.randrange(len(frame.data_wire_pos))  # номер байта данных
-    bit_no = random.randrange(bits)                       # номер бита (0 - младший)
-    pos = frame.data_wire_pos[byte_no]                    # где он в линии
+    # Кандидаты: (номер байта данных, номер бита), кроме байтов стаффинга.
+    candidates = [
+        (byte_no, bit_no)
+        for byte_no in range(len(frame.data_wire_pos))
+        if byte_no not in frame.data_stuffed
+        for bit_no in range(bits)
+    ]
+    random.shuffle(candidates)  # случайный порядок = случайный выбор
+    for byte_no, bit_no in candidates:
+        pos = frame.data_wire_pos[byte_no]                # где байт в линии
+        test = bytearray(wire)
+        test[pos] ^= 1 << bit_no
+        if same_framing(frame.wire, test, bits):
+            break
+    else:
+        return bytes(wire), shown, None  # исказить нечего (данные = флаг)
     old = wire[pos]
     wire[pos] ^= 1 << bit_no
 
@@ -259,6 +278,18 @@ def emulate_error(frame, bits):
         f"data byte {byte_no}, bit {bit_no} "
         f"('{byte_to_symbol(old)}' -> '{byte_to_symbol(wire[pos])}')"
     )
+
+
+def same_framing(clean, corrupted, bits):
+    """Приёмник выделит из искажённых байтов кадр той же длины, что и из
+    исходных (ошибка не создала ложный флаг и не сломала стаффинг)."""
+    mask = (1 << bits) - 1
+    results = []
+    for wire in (clean, corrupted):
+        parser = FrameParser()
+        frames = [f for f in (parser.feed(b, mask) for b in wire) if f is not None]
+        results.append([len(f) for f in frames])
+    return results[0] == results[1]
 
 
 FLAG_PREFIX = FLAG[:-1]
@@ -338,6 +369,10 @@ def build_frame(data, mask):
     frame.data_wire_pos = [
         len(FLAG) + src_to_out[data_start + j] for j in range(len(data))
     ]
+    # ЛР3: номера байтов данных, после которых сработал стаффинг (их не портим).
+    frame.data_stuffed = {
+        i - data_start for i in hits if data_start <= i < data_start + len(data)
+    }
     return frame
 
 
