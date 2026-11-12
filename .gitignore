@@ -51,3 +51,5 @@ wheels/
 # Специфичное для операционных систем
 .DS_Store
 Thumbs.db
+# PyInstaller
+*.spec
