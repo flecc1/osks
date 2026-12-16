@@ -15,10 +15,13 @@ ENCODING = "cp1251"
 
 # =====================================================================
 # ЛР4, вариант 2: CSMA/CD поверх неизменённых кадров ЛР3.
-# Условные коллизии моделируются в локальной среде: попытка байта
-# подтверждается только после окна коллизий. В COM попадают только
-# успешные байты, поэтому приёмнику не нужны jam-сигналы, ACK или
-# дополнительные поля, не предусмотренные вариантом 2.
+# Обе станции используют один формат обмена даже при отключённой эмуляции.
+# В COM уходят все попытки. В FrameParser попадают только успешные байты.
+TX_OK = 0x01
+TX_COLLISION = 0x02
+TX_SYNC = 0x03
+TX_ESCAPE = 0x04
+CONTROL_BYTES = (TX_OK, TX_COLLISION, TX_SYNC, TX_ESCAPE)
 CHANNEL_BUSY_PROBABILITY = 0.20
 COLLISION_PROBABILITY = 0.30
 # Окно = 2 * условное время распространения (100 мс).
@@ -508,6 +511,79 @@ class FrameParser:
         return None
 
 
+def encode_attempt(byte, bits):
+    """Экранируем управляющие значения после применения маски UART."""
+    byte &= (1 << bits) - 1
+    if byte in CONTROL_BYTES:
+        # 0x11..0x14 помещаются даже в 5 бит.
+        return bytes((TX_ESCAPE, byte + 0x10))
+    return bytes((byte,))
+
+
+class AttemptReceiver:
+    """Собирает попытки между вызовами read(), включая паузы и повторы."""
+
+    def __init__(self, events):
+        self.events = events
+        self.parser = FrameParser()
+        self.active = False
+        self.pending = None
+        self.escaped = False
+        self.collisions = 0
+
+    def discard(self, reason):
+        self.events.put(("debug", f"CSMA/CD receive: {reason}, frame discarded"))
+        self.parser.flush()
+        self.pending = None
+        self.escaped = False
+        self.active = False
+
+    def feed(self, byte, mask):
+        byte &= mask
+        if byte == TX_SYNC:
+            if self.active:
+                self.discard("incomplete transmission")
+            self.active = True
+            self.collisions = 0
+            return None
+        if not self.active:
+            return None
+
+        if self.pending is not None:
+            if byte not in (TX_OK, TX_COLLISION):
+                self.discard("missing attempt result")
+                return None
+            data = self.pending
+            self.pending = None
+            if byte == TX_COLLISION:
+                self.collisions += 1
+                self.events.put(("debug", f"RX 0x{data:02X}: collision, byte discarded"))
+                if self.collisions >= MAX_ATTEMPTS:
+                    self.discard("collision limit reached")
+                return None
+            self.collisions = 0
+            self.events.put(("debug", f"RX 0x{data:02X}: accepted"))
+            frame = self.parser.feed(data, mask)
+            if frame is not None:
+                self.active = False
+                self.parser.flush()
+            return frame
+
+        if self.escaped:
+            self.escaped = False
+            if byte - 0x10 not in CONTROL_BYTES:
+                self.discard("invalid escape")
+                return None
+            self.pending = byte - 0x10
+        elif byte == TX_ESCAPE:
+            self.escaped = True
+        elif byte in (TX_OK, TX_COLLISION):
+            self.discard("result without data")
+        else:
+            self.pending = byte
+        return None
+
+
 def byte_to_symbol(byte):
     """Формат вывода варианта 2: символ; непечатные символы -> '?'."""
     try:
@@ -941,9 +1017,12 @@ class SerialApp:
         self.begin_attempt()
 
     def begin_attempt(self):
-        # В условном моноканале может находиться только один байт.
-        # При конфликте среда теряет его до доставки в физический порт.
-        self.pending_byte = self.tx_wire[self.tx_byte_index:self.tx_byte_index + 1]
+        # Метка начала кадра отправляется один раз, даже при повторе байта 0.
+        data = encode_attempt(self.tx_wire[self.tx_byte_index], self.tx_bits)
+        if self.tx_byte_index == 0 and self.tx_attempt == 0:
+            data = bytes([TX_SYNC]) + data
+        if not self.write_port(data):
+            return
         if not self.tx_access:
             self.commit_byte()
             return
@@ -951,23 +1030,22 @@ class SerialApp:
             f"byte {self.tx_byte_index}, attempt {self.tx_attempt + 1}; "
             f"collision window {COLLISION_WINDOW_MS} ms"
         )
-        # Начало условной передачи. До конца окна байт остаётся в среде,
-        # а не в парсере приёмника; коллизия отменяет только эту попытку.
-        self.collision = random.random() < COLLISION_PROBABILITY
+        # Байт уже отправлен. Приёмник ждёт решения до конца окна.
         self.schedule_transmission(COLLISION_WINDOW_MS, self.detect_collision)
 
     def detect_collision(self):
-        if not self.collision:
+        if random.random() >= COLLISION_PROBABILITY:
             self.commit_byte()
             return
-        self.pending_byte = None
+        if not self.write_port(bytes([TX_COLLISION])):
+            return
         self.tx_attempt += 1
         self.status_text.configure(state="normal")
         self.status_text.insert("7.end", "* ")
         self.status_text.see("7.end")
         self.status_text.configure(state="disabled")
         if self.tx_attempt >= MAX_ATTEMPTS:
-            self.fail_transmission("16 collisions for one byte; frame aborted")
+            self.fail_transmission(f"{MAX_ATTEMPTS} collisions for one byte; frame aborted")
             return
         self.backoff()
 
@@ -983,20 +1061,25 @@ class SerialApp:
         )
         self.schedule_transmission(delay, self.sense_channel)
 
-    def commit_byte(self):
+    def write_port(self, data):
         try:
             port = self.serial_port
             if port is None or not port.is_open:
                 raise serial.SerialException("COM port closed")
             if port.bytesize != self.tx_bits:
                 raise serial.SerialException("Data bits changed during transmission")
-            written = port.write(self.pending_byte)
-            if written != 1:
+            written = port.write(data)
+            if written != len(data):
                 raise serial.SerialTimeoutException("Incomplete write")
         except (OSError, serial.SerialException) as error:
             self.fail_transmission(str(error))
+            return False
+        return True
+
+    def commit_byte(self):
+        # Только после доставки признака успеха драйверу меняем индекс.
+        if not self.write_port(bytes([TX_OK])):
             return
-        self.pending_byte = None
         self.tx_byte_index += 1
         self.tx_attempt = 0  # коллизии относятся к отдельному байту
         self.schedule_transmission(0, self.sense_channel)
@@ -1004,24 +1087,17 @@ class SerialApp:
     def fail_transmission(self, message):
         self.update_debug(f"Send error: {message}; remaining message dropped")
         self.access_status("transmission aborted")
-        # Приёмник не выводит части кадра: handle_frame вызывается только
-        # после полной сборки; следующий Flag восстанавливает синхронизацию.
+        # Следующий TX_SYNC сбросит незавершённую попытку на приёмнике.
         self.schedule_transmission(0, self.start_next_message)
 
     def read_serial(self, serial_port):
-        parser = FrameParser()  # ЛР2: распознавание кадров и де-стаффинг
+        receiver = AttemptReceiver(self.received_events)
         while self.running and serial_port.is_open:
             try:
                 data = serial_port.read(serial_port.in_waiting or 1)
                 mask = (1 << serial_port.bytesize) - 1
                 for byte in data:
-                    aborted = parser.aborted_frames
-                    frame = parser.feed(byte, mask)
-                    if parser.aborted_frames != aborted:
-                        self.received_events.put((
-                            "debug", "CSMA/CD receive: incomplete frame discarded "
-                            "(collision abort or line failure); new frame started",
-                        ))
+                    frame = receiver.feed(byte, mask)
                     if frame is not None:
                         self.handle_frame(frame)
             except (OSError, serial.SerialException) as error:
