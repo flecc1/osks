@@ -2,17 +2,25 @@
 
 ## 1 Описание выполненной части работы
 
-В составе бригады мной реализованы эмуляция коллизий, окно коллизий, обработка результатов передачи и запись данных в COM-порт. Доработаны методы отправки сообщений, эмуляции ошибок и проверки принятых кадров.
+В составе бригады мной реализованы эмуляция коллизий, окно коллизий, передача данных через COM-порт и отправка признака результата каждой попытки. Доработаны методы отправки сообщений, эмуляции ошибок и проверки принятых кадров.
 
 Язык программирования — Python 3. Среда программирования — **[указать использованную IDE или редактор]**. Для работы с COM-портом использовалась библиотека `pyserial`, для отображения состояния и отсчёта времени — `tkinter`.
 
 ## 1.1 Фрагменты кода программы
 
-В изменённых методах ЛР3 многоточием обозначены прежние участки кода. Три новых метода ЛР4 приведены полностью. Между методами многоточие обозначает пропущенные части класса `SerialApp`.
+В изменённых методах ЛР3 многоточием обозначены прежние участки кода. Новые функции ЛР4 приведены полностью. Между методами многоточие обозначает пропущенные части класса `SerialApp`.
 
 ### Параметры алгоритма
 
 ```python
+# Отдельные коды для результата, начала кадра и экранирования.
+# Все значения помещаются даже в 5 информационных битов.
+TX_OK = 0x01
+TX_COLLISION = 0x02
+TX_SYNC = 0x03
+TX_ESCAPE = 0x04
+CONTROL_BYTES = (TX_OK, TX_COLLISION, TX_SYNC, TX_ESCAPE)
+
 # По варианту 2 при каждой проверке канал занят с вероятностью 20 %.
 CHANNEL_BUSY_PROBABILITY = 0.20
 
@@ -109,94 +117,96 @@ class SerialApp:
     ...
 ```
 
-### Новые методы лабораторной работы № 4
+### Новые функции ЛР4
 
-**Начало попытки передачи байта и окно коллизий — `begin_attempt`.**
+Функция `encode_attempt` объявлена вне класса. Остальные четыре метода входят в класс `SerialApp`. В каждой попытке сначала отправляется значение байта, затем отдельным вызовом передаётся результат. Приёмник временно хранит значение до получения результата.
+
+**Экранирование данных перед записью в порт — `encode_attempt`.**
+
+```python
+def encode_attempt(byte, bits):
+    """Экранируем управляющие значения после применения маски UART."""
+    byte &= (1 << bits) - 1
+    if byte in CONTROL_BYTES:
+        # 0x11..0x14 помещаются даже в 5 бит.
+        return bytes((TX_ESCAPE, byte + 0x10))
+    return bytes((byte,))
+```
+
+**Передача байта и запуск окна коллизий — `begin_attempt`.**
 
 ```python
     def begin_attempt(self):
-        # Срез длиной один байт сохраняет формат bytes для port.write().
-        # Индекс остаётся на текущем байте до успешной записи.
-        self.pending_byte = self.tx_wire[self.tx_byte_index:self.tx_byte_index + 1]
+        # Метка начала кадра отправляется один раз, даже при повторе байта 0.
+        data = encode_attempt(self.tx_wire[self.tx_byte_index], self.tx_bits)
+        if self.tx_byte_index == 0 and self.tx_attempt == 0:
+            data = bytes([TX_SYNC]) + data
+        # Передаём данные до запуска окна коллизий.
+        if not self.write_port(data):
+            return
         if not self.tx_access:
-            # При отключённой эмуляции сразу записываем байт в порт.
             self.commit_byte()
             return
-
-        # Счётчик хранит число предыдущих коллизий данного байта.
-        # Поэтому номер первой попытки равен 0 + 1.
         self.access_status(
             f"byte {self.tx_byte_index}, attempt {self.tx_attempt + 1}; "
             f"collision window {COLLISION_WINDOW_MS} ms"
         )
-        # random() выдаёт число от 0 включительно до 1 исключительно.
-        # Значение меньше 0,30 означает коллизию в данной попытке.
-        self.collision = random.random() < COLLISION_PROBABILITY
-
-        # Результат обрабатываем через 200 мс. Таймер Tk позволяет
-        # окну программы реагировать на действия пользователя во время ожидания.
+        # Байт уже отправлен. Приёмник ждёт решения до конца окна.
         self.schedule_transmission(COLLISION_WINDOW_MS, self.detect_collision)
 ```
 
-**Обработка результата попытки — `detect_collision`.**
+**Определение результата и обработка коллизии — `detect_collision`.**
 
 ```python
     def detect_collision(self):
-        if not self.collision:
+        # Число ниже 0,30 означает коллизию. Иначе попытка успешна.
+        if random.random() >= COLLISION_PROBABILITY:
             self.commit_byte()
             return
-
-        # Отменяем попытку. Исходный байт остаётся в tx_wire
-        # на той же позиции, поэтому его можно передать повторно.
-        self.pending_byte = None
+        # Приёмник отбросит временный байт. Индекс сохраняем для повтора.
+        if not self.write_port(bytes([TX_COLLISION])):
+            return
         self.tx_attempt += 1
-
-        # Каждой коллизии соответствует одна звёздочка с пробелом
-        # в седьмой строке окна состояния.
         self.status_text.configure(state="normal")
         self.status_text.insert("7.end", "* ")
         self.status_text.see("7.end")
         self.status_text.configure(state="disabled")
-
-        # После 16-й коллизии одного байта прекращаем передачу кадра.
         if self.tx_attempt >= MAX_ATTEMPTS:
-            self.fail_transmission("16 collisions for one byte; frame aborted")
+            self.fail_transmission(f"{MAX_ATTEMPTS} collisions for one byte; frame aborted")
             return
-
-        # После случайной задержки канал проверяется заново.
         self.backoff()
-
-    ...
 ```
 
-Метод `backoff` выбирает случайное целое число слотов от 0 до 2ᵏ − 1 включительно, где k = min(n, 10), а n — число коллизий текущего байта. После первой коллизии возможны задержки 0 и 210 мс. После второй — 0, 210, 420 и 630 мс. Случайный выбор уменьшает вероятность того, что станции повторят передачу одновременно.
-
-**Запись байта в COM-порт — `commit_byte`.**
+**Запись данных и служебных признаков в COM-порт — `write_port`.**
 
 ```python
-    def commit_byte(self):
+    def write_port(self, data):
         try:
-            # За время ожидания состояние порта могло измениться.
             port = self.serial_port
             if port is None or not port.is_open:
                 raise serial.SerialException("COM port closed")
             if port.bytesize != self.tx_bits:
                 raise serial.SerialException("Data bits changed during transmission")
-
-            # Для одной успешной попытки порт должен принять ровно один байт.
-            written = port.write(self.pending_byte)
-            if written != 1:
+            # Экранирование и метка начала могут удлинить запись.
+            written = port.write(data)
+            if written != len(data):
                 raise serial.SerialTimeoutException("Incomplete write")
         except (OSError, serial.SerialException) as error:
             self.fail_transmission(str(error))
-            return
+            return False
+        return True
+```
 
-        # Запись прошла успешно. Для следующего байта по варианту 2
-        # начинается отдельный отсчёт попыток.
-        self.pending_byte = None
+**Подтверждение успешной попытки — `commit_byte`.**
+
+```python
+    def commit_byte(self):
+        # Только после доставки признака успеха драйверу меняем индекс.
+        if not self.write_port(bytes([TX_OK])):
+            return
         self.tx_byte_index += 1
-        self.tx_attempt = 0
+        self.tx_attempt = 0  # коллизии относятся к отдельному байту
         self.schedule_transmission(0, self.sense_channel)
 ```
 
-Например, при передаче строки `ABC` для байта `B` могут произойти две коллизии подряд. В окне состояния появятся две звёздочки. При третьей успешной попытке программа один раз запишет `B` в порт и перейдёт к `C`. После приёма полного кадра на второй станции отобразится `ABC`.
+Например, при двух коллизиях на букве B через порт последовательно проходят пары `42 02`, `42 02`, `42 01` (в шестнадцатеричном виде). Приёмник отбрасывает первые две попытки и добавляет в кадр одну B. В окне состояния передатчика появляются две звёздочки.

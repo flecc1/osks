@@ -15,13 +15,13 @@
 <g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="419" y="327" width="232" height="54"/></g>
 <text x="535" y="360">Подождать 210 мс</text>
 <g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="67" y="446" width="286" height="92"/></g>
-<text x="210" y="477">Взять текущий байт</text>
-<text x="210" y="498">Разыграть коллизию (30 %)</text>
-<text x="210" y="519">Выждать окно 200 мс</text>
+<text x="210" y="477">Отправить байт через COM</text>
+<text x="210" y="498">Выждать окно 200 мс</text>
+<text x="210" y="519">Разыграть коллизию (30 %)</text>
 <g stroke="currentColor" stroke-width="1.6" fill="none"><path d="M67 620l143 -45 143 45 -143 45Z"/></g>
 <text x="210" y="626">Есть коллизия?</text>
 <g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="410" y="582" width="250" height="76"/></g>
-<text x="535" y="605">Отменить попытку</text>
+<text x="535" y="605">Передать 02 (коллизия)</text>
 <text x="535" y="626">n = n + 1</text>
 <text x="535" y="647">Вывести «* »</text>
 <g stroke="currentColor" stroke-width="1.6" fill="none"><path d="M410 741l125 -42 125 42 -125 42Z"/></g>
@@ -33,8 +33,8 @@
 <text x="550" y="914">r от 0 до 2ᵏ − 1 включительно</text>
 <text x="550" y="938">Ждать r × 210 мс</text>
 <g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="79" y="704" width="262" height="74"/></g>
-<text x="210" y="726">Записать байт в COM</text>
-<text x="210" y="747">При успехе перейти</text>
+<text x="210" y="726">Передать 01 (успех)</text>
+<text x="210" y="747">Обнулить n и перейти</text>
 <text x="210" y="768">к следующему байту</text>
 <ellipse cx="210" cy="997" rx="100" ry="27" stroke="currentColor" stroke-width="1.6" fill="none"/>
 <text x="210" y="1003">Конец</text>
@@ -44,6 +44,7 @@
 <text x="233" y="285">Да</text>
 <path d="M68 211H22V741H79" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
 <text x="45" y="203">Нет</text>
+<text x="45" y="485" transform="rotate(-90 45 485)">Отправить байт через COM без ожидания</text>
 <path d="M352 354H419" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
 <text x="385" y="346">Да</text>
 <path d="M535 327V282H210" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
