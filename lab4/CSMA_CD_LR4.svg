@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="1040" viewBox="0 0 760 1040" color="#151515" role="img" aria-label="Блок-схема передачи одного байта по CSMA/CD, вариант 2">
+<rect width="760" height="1040" fill="white"/>
+<defs><marker id="arr4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path fill="currentColor" d="M0 0L10 5 0 10Z"/></marker></defs>
+<g font-family="Arial,sans-serif" font-size="17" text-anchor="middle" fill="currentColor">
+<g stroke="currentColor" stroke-width="1.6" fill="none"><ellipse cx="210" cy="32" rx="130" ry="24"/></g>
+<text x="210" y="38">Начало передачи байта</text>
+<g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="88" y="82" width="244" height="48"/></g>
+<text x="210" y="112">Счётчик коллизий n = 0</text>
+<g stroke="currentColor" stroke-width="1.6" fill="none"><path d="M68 211l142 -47 142 47 -142 47Z"/></g>
+<text x="210" y="206.5">Эмуляция</text>
+<text x="210" y="227.5">включена?</text>
+<g stroke="currentColor" stroke-width="1.6" fill="none"><path d="M68 354l142 -50 142 50 -142 50Z"/></g>
+<text x="210" y="349.5">Канал занят?</text>
+<text x="210" y="370.5">(20 %)</text>
+<g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="419" y="327" width="232" height="54"/></g>
+<text x="535" y="360">Подождать 210 мс</text>
+<g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="67" y="446" width="286" height="92"/></g>
+<text x="210" y="477">Взять текущий байт</text>
+<text x="210" y="498">Разыграть коллизию (30 %)</text>
+<text x="210" y="519">Выждать окно 200 мс</text>
+<g stroke="currentColor" stroke-width="1.6" fill="none"><path d="M67 620l143 -45 143 45 -143 45Z"/></g>
+<text x="210" y="626">Есть коллизия?</text>
+<g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="410" y="582" width="250" height="76"/></g>
+<text x="535" y="605">Отменить попытку</text>
+<text x="535" y="626">n = n + 1</text>
+<text x="535" y="647">Вывести «* »</text>
+<g stroke="currentColor" stroke-width="1.6" fill="none"><path d="M410 741l125 -42 125 42 -125 42Z"/></g>
+<text x="535" y="747">n ≥ 16?</text>
+<rect x="390" y="820" width="320" height="132" stroke="currentColor" stroke-width="1.6" fill="none"/>
+<text x="550" y="845">k — показатель степени</text>
+<text x="550" y="867">k = min(n, 10)</text>
+<text x="550" y="892">r — случайное число слотов</text>
+<text x="550" y="914">r от 0 до 2ᵏ − 1 включительно</text>
+<text x="550" y="938">Ждать r × 210 мс</text>
+<g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="79" y="704" width="262" height="74"/></g>
+<text x="210" y="726">Записать байт в COM</text>
+<text x="210" y="747">При успехе перейти</text>
+<text x="210" y="768">к следующему байту</text>
+<ellipse cx="210" cy="997" rx="100" ry="27" stroke="currentColor" stroke-width="1.6" fill="none"/>
+<text x="210" y="1003">Конец</text>
+<path d="M210 56V82" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<path d="M210 130V164" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<path d="M210 258V304" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<text x="233" y="285">Да</text>
+<path d="M68 211H22V741H79" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<text x="45" y="203">Нет</text>
+<path d="M352 354H419" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<text x="385" y="346">Да</text>
+<path d="M535 327V282H210" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<path d="M210 404V446" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<text x="234" y="430">Нет</text>
+<path d="M210 538V575" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<path d="M353 620H410" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<text x="381" y="612">Да</text>
+<path d="M210 665V704" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<text x="236" y="689">Нет</text>
+<path d="M535 658V699" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<path d="M410 741H365V997H310" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<text x="386" y="728">Да</text>
+<path d="M535 783V820" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<text x="559" y="807">Нет</text>
+<path d="M710 885H738V282H535" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<path d="M210 778V970" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<text x="345" y="884" transform="rotate(-90 345 884)">Прервать сообщение</text>
+<text x="165" y="888">Успех</text>
+<circle cx="210" cy="282" r="3"/><circle cx="535" cy="282" r="3"/></g></svg>
