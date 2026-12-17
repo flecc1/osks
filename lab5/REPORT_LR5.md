@@ -51,10 +51,13 @@ def emulate_spd(batch, log, rng=random):
 ```python
 def next_attempt(self, original):
         self.pending = original
-        self.deadline = self.clock() + RTO
         item = self.batch.pop(0)
-        if item is not None:
-            self.transmit(*item)
+        # В модели СПД известна потеря. Молчание пользователя потерей не является.
+        if item is None or self.transmit(*item) is False:
+            self.deadline = self.clock() + RTO
+        else:
+            self.deadline = None
+            self.finish_if_ready()
 ```
 
 ### Запись в COM-порт
@@ -63,7 +66,7 @@ def next_attempt(self, original):
 def transmit_segment(self, seg, frame):
         self.tx_bits = self.serial_port.bytesize
         if not self.write_port(frame.wire):
-            return
+            return False
         self.show_frame_status(frame)
         self.history.configure(state="normal")
         if self.history.index("end-1c") != "1.0":
@@ -72,17 +75,20 @@ def transmit_segment(self, seg, frame):
         self.history.see(tk.END)
         self.history.configure(state="disabled")
         self.update_debug(f"TX {seg.debug_fields()}")
+        return True
 ```
 
 ### Проверка таймера
 
 ```python
 def tick(self):
-        if self.pending and self.clock() >= self.deadline:
+        if self.pending and self.deadline is not None and self.clock() >= self.deadline:
             seg, frame = self.pending
             self.log(f"Timeout: retry SN={seg.sn}")
             self.deadline = self.clock() + RTO
-            self.transmit(seg, frame)
+            if self.transmit(seg, frame) is not False and seg.data:
+                self.deadline = None
+                self.finish_if_ready()
         if self.state == "TIME_WAIT" and self.clock() >= self.deadline:
             self.state = "CLOSED"
             self.closing = self.peer_fin = False
