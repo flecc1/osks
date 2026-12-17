@@ -63,6 +63,8 @@ class Tcp:
         self.pending = None
         self.closing = self.peer_fin = False
         self.sn = self.an = 0
+        self.my_turn = False
+        self.first_size = None
 
     def write(self, data):
         if self.closing:
@@ -70,6 +72,9 @@ class Tcp:
         self.small.extend(data)
         self.nagle()
         if self.state == "CLOSED":
+            # Не объединяем первый Enter с вводом во время рукопожатия.
+            self.first_size = len(data)
+            self.my_turn = True
             self.start("SYN_SENT", SYN)
         else:
             self.pump()
@@ -110,12 +115,27 @@ class Tcp:
                 return True
             return False
 
-        first = self.pack(Segment(self.sn, self.an, ACK, bytes(self.buffer[:self.mss])))
+        # ACK освобождает буфер. Ход возвращают только принятые данные.
+        if not self.my_turn and not self.peer_fin:
+            return False
+        self.my_turn = False
+        if self.batch:
+            # Второй кадр пары ждал ответа. Обновляем AN перед отправкой.
+            second = self.pack(Segment(self.sn, self.an, ACK, self.second[0].data))
+            if self.batch[0] is not None:
+                self.batch[0] = second
+            self.next_attempt(second)
+            return True
+
+        available = self.first_size or len(self.buffer)
+        limit = min(self.mss, available)
+        self.first_size = None
+        first = self.pack(Segment(self.sn, self.an, ACK, bytes(self.buffer[:limit])))
         batch = [first]
         size = len(first[0].data)
-        if self.spd and len(self.buffer) > size:
+        if self.spd and available > size:
             # В пределах одной пары AN не должен сделать полный оборот.
-            tail = bytes(self.buffer[size:255])
+            tail = bytes(self.buffer[size:min(available, 255)])
             batch.append(self.pack(Segment(first[0].end, self.an, ACK, tail)))
         self.second = batch[1] if len(batch) == 2 else None
         self.pair_end = batch[-1][0].end
@@ -142,6 +162,8 @@ class Tcp:
             self.closing = self.peer_fin = False
             self.an = 0
             self.received.clear()
+            self.my_turn = False
+            self.first_size = None
 
     def acknowledge(self, number):
         if not self.pending:
@@ -157,11 +179,8 @@ class Tcp:
                 return
             del self.buffer[:count]
             self.confirmed(count)
-            if self.batch and number == first.end and self.batch[0] is not self.pending:
-                self.sn = number
-                self.next_attempt(self.second)
-                return
-            self.batch.clear()
+            if self.swapped or number != first.end:
+                self.batch.clear()
         elif number != first.end:
             return
         elif first.flags & SYN:
@@ -199,6 +218,7 @@ class Tcp:
         if seg.data and not self.peer_fin:
             distance = (seg.sn - self.an) % 256
             if distance == 0:
+                self.my_turn = True
                 self.deliver(seg.data)
                 self.an = seg.end
                 if self.an in self.received:
@@ -232,6 +252,8 @@ class Tcp:
 
     def close(self):
         if self.state in ("SYN_SENT", "SYN_RCVD"):
+            self.my_turn = False
+            self.first_size = None
             self.log("Handshake cancelled; queued data discarded")
             self.buffer.clear()
             self.small.clear()

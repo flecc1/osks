@@ -1381,6 +1381,9 @@ class SerialApp:
             self.finish_close()
             return
         state = self.tcp.state if self.tcp_enabled.get() or self.disabling else "off"
+        if state == "ESTABLISHED":
+            turn = "Your turn" if self.tcp.my_turn else "Waiting for reply"
+            state += f" | {turn} | Queued: {len(self.tcp.buffer) + len(self.tcp.small)} B"
         self.connection.configure(text=f"TCP: {state} | TX history")
         self.root.after(50, self.tcp_tick)
 

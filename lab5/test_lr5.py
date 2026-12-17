@@ -99,6 +99,9 @@ class Link(unittest.TestCase):
         self.assertEqual(len(self.wire), 1)
         self.assertEqual(self.step().data, b'a')
         self.assertEqual(self.step().an, 1)
+        self.assertFalse(self.wire)
+        self.b.write(b"reply")
+        self.step()
         self.assertEqual(self.step().data, b'bc')
         self.drain()
         self.a.close()
@@ -118,6 +121,9 @@ class Link(unittest.TestCase):
         self.assertEqual(len(self.a.buffer), 180)
         self.assertEqual(len(self.wire), 1)
         self.drain()
+        for _ in range(2):
+            self.b.write(b"reply")
+            self.drain()
         self.assertEqual(self.output[1], b"a"+b"b"*180)
 
     def test_reorder(self):
@@ -150,6 +156,23 @@ class Link(unittest.TestCase):
         self.assertEqual(self.output[1], b'abc')
         self.assertEqual(self.count[0], 3)
 
+    def test_pendulum(self):
+        for early in (True, False):
+            self.setUp()
+            self.a.write(b"Hello\n")
+            if not early:
+                self.drain()
+            self.a.write(b"How are you?\n")
+            self.drain()
+            self.now += 60
+            self.a.tick()
+            self.b.tick()
+            self.assertFalse(self.wire)
+            self.assertEqual(self.output, [b"", b"Hello\n"])
+            self.b.write(b"Hi\n")
+            self.drain()
+            self.assertEqual(self.output, [b"Hi\n", b"Hello\nHow are you?\n"])
+
     def test_many(self):
         for seed in range(30):
             self.setUp()
@@ -159,8 +182,18 @@ class Link(unittest.TestCase):
             self.a.write(msg)
             self.b.write(msg[::-1])
             self.drain()
-            self.assertEqual(self.output, [msg[::-1], msg], seed)
-            self.assertEqual(self.count, [len(msg)]*2)
+            # Разная длина сегментов требует дополнительных ходов.
+            for _ in range(40):
+                if self.a.buffer and not self.a.my_turn:
+                    self.b.write(b"+")
+                elif self.b.buffer and not self.b.my_turn:
+                    self.a.write(b"+")
+                else:
+                    break
+                self.drain()
+            self.assertEqual(self.output[0][:len(msg)], msg[::-1], seed)
+            self.assertEqual(self.output[1][:len(msg)], msg, seed)
+            self.assertEqual(self.count, list(map(len, reversed(self.output))))
 
     def test_fields(self):
         for flags, expected in [(SYN, "SYN=1,ACK=0,FIN=0"),
