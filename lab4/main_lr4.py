@@ -605,7 +605,7 @@ class SerialApp:
         self.init_frame_status()  # ЛР2: имена полей кадра в окне состояния
         self.init_error_status()  # ЛР3: строка "после эмуляции ошибки"
         self.status_text.configure(state="normal")
-        self.status_text.insert(tk.END, "\nCSMA/CD: idle\nCollisions: ")
+        self.status_text.insert(tk.END, "\nCollisions: ")
         self.status_text.configure(state="disabled")
         self.refresh_ports()
         self.root.after(50, self.process_received_events)
@@ -892,13 +892,6 @@ class SerialApp:
 
     # ----------------------------- ЛР4 ---------------------------------
 
-    def access_status(self, message):
-        self.status_text.configure(state="normal")
-        self.status_text.delete("6.0", "6.end")
-        self.status_text.insert("6.0", "CSMA/CD: " + message)
-        self.status_text.see("7.end")
-        self.status_text.configure(state="disabled")
-
     def schedule_transmission(self, delay, callback):
         # Не используем sleep/update: интерфейс работает, повторный Enter
         # лишь ставит следующую строку в очередь, не запускает второй автомат.
@@ -910,7 +903,6 @@ class SerialApp:
              self.tx_access, self.tx_errors) = self.send_queue.get_nowait()
         except queue.Empty:
             self.transmitting = False
-            self.access_status("idle")
             return
         self.transmitting = True
         self.tx_frame_index = 0
@@ -929,8 +921,8 @@ class SerialApp:
         )
         self.show_frame_status(self.tx_frame)
         self.status_text.configure(state="normal")
-        self.status_text.delete("7.0", "7.end")
-        self.status_text.insert("7.0", "Collisions: ")
+        self.status_text.delete("6.0", "6.end")
+        self.status_text.insert("6.0", "Collisions: ")
         self.status_text.configure(state="disabled")
         self.tx_byte_index = 0
         self.tx_attempt = 0
@@ -949,7 +941,6 @@ class SerialApp:
             self.start_next_frame()
             return
         if self.tx_access and random.random() < CHANNEL_BUSY_PROBABILITY:
-            self.access_status(f"channel busy; byte {self.tx_byte_index}")
             self.schedule_transmission(SLOT_TIME_MS, self.sense_channel)
             return
         self.begin_attempt()
@@ -962,10 +953,6 @@ class SerialApp:
         if not self.tx_access:
             self.commit_byte()
             return
-        self.access_status(
-            f"byte {self.tx_byte_index}, attempt {self.tx_attempt + 1}; "
-            f"collision window {COLLISION_WINDOW_MS} ms"
-        )
         # Байт уже отправлен. Проверка коллизии выполняется после окна.
         self.schedule_transmission(COLLISION_WINDOW_MS, self.detect_collision)
 
@@ -975,8 +962,8 @@ class SerialApp:
             return
         self.tx_attempt += 1
         self.status_text.configure(state="normal")
-        self.status_text.insert("7.end", "* ")
-        self.status_text.see("7.end")
+        self.status_text.insert("6.end", "* ")
+        self.status_text.see("6.end")
         self.status_text.configure(state="disabled")
         if self.tx_attempt >= MAX_ATTEMPTS:
             self.fail_transmission(f"{MAX_ATTEMPTS} collisions for one byte; frame aborted")
@@ -988,7 +975,6 @@ class SerialApp:
         exponent = min(self.tx_attempt, MAX_BACKOFF_EXPONENT)
         slots = random.randrange(1 << exponent)
         delay = slots * SLOT_TIME_MS
-        self.access_status(f"collision; backoff {slots} slot(s), {delay} ms")
         self.update_debug(
             f"Collision: byte {self.tx_byte_index}, attempt {self.tx_attempt}; "
             f"r={slots}, k={exponent}, delay={delay} ms"
@@ -1018,7 +1004,6 @@ class SerialApp:
 
     def fail_transmission(self, message):
         self.update_debug(f"Send error: {message}; remaining message dropped")
-        self.access_status("transmission aborted")
         # Приёмник ищет очередной целый флаг ЛР3.
         self.schedule_transmission(0, self.start_next_message)
 
@@ -1156,6 +1141,8 @@ class SerialApp:
             self.root.after(500, self.update_status)
 
     def show_status(self, message):
+        if self.status_text.get("1.0", "1.end") == message:
+            return
         self.status_text.configure(state="normal")
         # ЛР2: заменяется только 1-я строка, остальные (поля кадра) остаются.
         self.status_text.delete("1.0", "1.end")

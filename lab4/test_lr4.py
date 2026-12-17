@@ -95,7 +95,8 @@ class AccessTests(unittest.TestCase):
         self.assertTrue(self.wire().startswith(b'44' + m.FLAG))
         self.assertEqual(self.receive(self.wire()), b'AB')
         self.assertEqual(app.chars_sent, 2)
-        self.assertEqual(sum(c.args == ('7.end', '* ') for c in app.status_text.insert.call_args_list), 2)
+        self.assertFalse(any("CSMA/CD:" in c.args[1] for c in app.status_text.insert.call_args_list))
+        self.assertEqual(sum(c.args == ('6.end', '* ') for c in app.status_text.insert.call_args_list), 2)
 
     def test_limit_and_recovery(self):
         self.app.write_characters('X')
@@ -202,6 +203,8 @@ class AccessTests(unittest.TestCase):
         root = m.tk.Tk()
         app = m.SerialApp(root)
         self.addCleanup(app.on_closing)
+        self.assertNotIn("CSMA/CD:", app.status_text.get("1.0", "end"))
+        self.assertEqual(app.status_text.get("6.0", "6.end"), "Collisions: ")
         app.serial_port = m.serial.serial_for_url('loop://', timeout=0.1)
         app.access_emulation.set(False)
         app.write_characters('Привет 450501-2\n')
