@@ -1,0 +1,189 @@
+import queue
+import unittest
+from collections import deque
+from unittest.mock import Mock, patch
+
+import sys
+import types
+from types import SimpleNamespace
+
+try:
+    import serial  # noqa: F401
+    import tkinter  # noqa: F401
+    real_ui = True
+except ImportError:
+    real_ui = False
+    # Без tkinter/pyserial подставляем заглушки: окна здесь не нужны.
+    tk = types.ModuleType("tkinter")
+    st = types.ModuleType("tkinter.scrolledtext")
+    st.ScrolledText = type("ScrolledText", (), {})
+    tk.scrolledtext = st
+    tk.messagebox = types.ModuleType("tkinter.messagebox")
+    tk.ttk = types.ModuleType("tkinter.ttk")
+    ser = types.ModuleType("serial")
+    ser.SerialException = OSError
+    ser.SerialTimeoutException = TimeoutError
+    tools = types.ModuleType("serial.tools")
+    tools.list_ports = types.ModuleType("serial.tools.list_ports")
+    ser.tools = tools
+    sys.modules.update({
+        "tkinter": tk, "tkinter.scrolledtext": st,
+        "tkinter.messagebox": tk.messagebox, "tkinter.ttk": tk.ttk,
+        "serial": ser, "serial.tools": tools,
+        "serial.tools.list_ports": tools.list_ports,
+    })
+
+import random
+import main_lr5 as m
+from tcp_lr5 import Tcp, Segment, SYN, ACK, FIN, RTO, emulate_spd
+
+
+def decode(frame, bits=8):
+    parser = m.FrameParser()
+    raw = None
+    for byte in frame.wire:
+        assert raw is None
+        raw = parser.feed(byte, (1 << bits) - 1)
+    assert raw is not None
+    return m.unpack_tcp(raw, bits)
+
+
+class Link(unittest.TestCase):
+    def setUp(self):
+        random.seed(45)
+        self.now = 0
+        self.wire = deque()
+        self.output = [bytearray(), bytearray()]
+        self.logs = []
+        self.count = [0, 0]
+        self.a, self.b = map(self.station, (0, 1))
+
+    def station(self, i):
+        def tx(seg, frame):
+            self.assertLessEqual(len(frame.wire), 200)
+            self.assertEqual(decode(frame), seg)
+            self.wire.append((i, seg))
+
+        def confirmed(n):
+            self.count[i] += n
+
+        return Tcp(lambda seg: m.pack_tcp(seg, 8), tx, self.output[i].extend,
+                   confirmed, self.logs.append, lambda: self.now)
+
+    def step(self):
+        i, seg = self.wire.popleft()
+        (self.b if i == 0 else self.a).receive(seg)
+        return seg
+
+    def drain(self):
+        for _ in range(500):
+            if self.wire:
+                self.step()
+            elif self.a.pending or self.b.pending:
+                self.now += RTO + 0.1
+                self.a.tick()
+                self.b.tick()
+            else:
+                return
+        self.fail(self.logs[-10:])
+
+    def test_handshake_nagle_close(self):
+        with patch("tcp_lr5.random.randrange", side_effect=[255, 40]):
+            self.a.write(b'a')
+            self.assertEqual(self.step(), Segment(255, 0, SYN))
+            self.assertEqual(self.step(), Segment(40, 0, SYN | ACK))
+            self.assertEqual(self.step(), Segment(0, 41, ACK))
+        self.a.write(b'b')
+        self.a.write(b'c')
+        self.assertEqual(self.a.small, b"bc")
+        self.assertEqual(len(self.wire), 1)
+        self.assertEqual(self.step().data, b'a')
+        self.assertEqual(self.step().an, 1)
+        self.assertEqual(self.step().data, b'bc')
+        self.drain()
+        self.a.close()
+        self.assertEqual([self.step().flags for _ in range(4)],
+                         [FIN | ACK, ACK, FIN | ACK, ACK])
+        self.now += 3
+        self.a.tick()
+        self.b.tick()
+        self.assertEqual((self.a.state, self.b.state), ("CLOSED", "CLOSED"))
+
+    def test_nagle_full_block(self):
+        self.a.write(b"a")
+        for _ in range(3):
+            self.step()
+        self.a.write(b"b"*180)
+        self.assertEqual(self.a.small, b"b")
+        self.assertEqual(len(self.a.buffer), 180)
+        self.assertEqual(len(self.wire), 1)
+        self.drain()
+        self.assertEqual(self.output[1], b"a"+b"b"*180)
+
+    def test_reorder(self):
+        self.a.spd = True
+        with patch('tcp_lr5.random.random', side_effect=[0.29, 0.21]):
+            self.a.write(b'a'*179 + b'b'*40)
+            for _ in range(3):
+                self.step()
+            second = self.step()
+            self.assertEqual(second.data, b'b'*40)
+            self.assertFalse(self.output[1])
+            self.assertEqual(self.step().an, self.a.sn)
+            self.step()
+            self.assertEqual(self.step().an, second.end)
+        self.assertEqual(self.output[1], b'a'*179 + b'b'*40)
+        self.assertEqual(self.count[0], 219)
+
+    def test_timeout_and_duplicate(self):
+        self.a.spd = True
+        with patch('tcp_lr5.random.random', return_value=0.19):
+            self.a.write(b'abc')
+            for _ in range(3):
+                self.step()
+        self.assertFalse(self.wire)
+        self.now = 1.1
+        self.a.tick()
+        self.step()
+        self.wire.clear()  # потеря ACK
+        self.drain()
+        self.assertEqual(self.output[1], b'abc')
+        self.assertEqual(self.count[0], 3)
+
+    def test_many(self):
+        for seed in range(30):
+            self.setUp()
+            random.seed(seed)
+            self.a.spd = self.b.spd = True
+            msg = b'450501-' * 48 + bytes(range(256)) * 4
+            self.a.write(msg)
+            self.b.write(msg[::-1])
+            self.drain()
+            self.assertEqual(self.output, [msg[::-1], msg], seed)
+            self.assertEqual(self.count, [len(msg)]*2)
+
+    def test_uart(self):
+        for bits in range(5, 9):
+            seg = Segment(255, 199, ACK, b'450501-' * 30)
+            part, frame = m.pack_tcp(seg, bits)
+            self.assertLessEqual(len(frame.wire), 200)
+            read = decode(frame, bits)
+            self.assertEqual((read.sn, read.an), (255, 199))
+            self.assertEqual(read.data, bytes(b & ((1 << bits)-1) for b in part.data))
+
+    @unittest.skipUnless(real_ui, "Tk and pyserial required")
+    def test_controls(self):
+        root = m.tk.Tk()
+        app = m.SerialApp(root)
+        app.tcp_button.invoke()
+        self.assertTrue(all(b.instate(["disabled"]) for b in app.legacy_buttons))
+        app.spd_button.invoke()
+        self.assertTrue(app.tcp.spd)
+        app.tcp_button.invoke()
+        app.tcp_tick()
+        self.assertTrue(app.access_emulation.get())
+        app.on_closing()
+
+
+if __name__ == "__main__":
+    unittest.main()

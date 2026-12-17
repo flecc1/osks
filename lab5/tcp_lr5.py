@@ -1,0 +1,238 @@
+"""Упрощённый TCP. Все переходы выполняются в одном цикле событий Tk."""
+from dataclasses import dataclass
+import random
+import time
+
+FIN, SYN, ACK = 1, 2, 16
+LOSS, SWAP = 0.20, 0.30
+RTO = 1.0  # при 9600 бит/с даже два кадра по 200 байт занимают < 0,5 с
+
+
+@dataclass(frozen=True)
+class Segment:
+    sn: int
+    an: int
+    flags: int
+    data: bytes = b""
+
+    @property
+    def end(self):
+        return (self.sn + len(self.data) + bool(self.flags & (SYN | FIN))) % 256
+
+    def fields(self, symbol):
+        values = (("SN", self.sn), ("AN", self.an), ("SYN", self.flags & SYN),
+                  ("ACK", self.flags & ACK), ("FIN", self.flags & FIN))
+        return ",".join(f"{key}={symbol(value)}" for key, value in values)
+
+
+def emulate_spd(batch, log, rng=random):
+    """Переставляем два готовых кадра, потерю отмечаем на месте кадра."""
+    items = list(batch)
+    if len(items) >= 2 and rng.random() < SWAP:
+        i, j = rng.sample(range(len(items)), 2)
+        log(f"SPD swap SN={items[i][0].sn} <-> {items[j][0].sn}")
+        items[i], items[j] = items[j], items[i]
+    if items and rng.random() < LOSS:
+        i = rng.randrange(len(items))
+        log(f"SPD loss SN={items[i][0].sn}")
+        items[i] = None
+    return items
+
+
+class Tcp:
+    def __init__(self, pack, transmit, deliver, confirmed, log, clock=time.monotonic,
+                 mss=179):
+        self.pack = pack  # Segment -> (фактический Segment, кадр)
+        self.transmit = transmit
+        self.deliver = deliver
+        self.confirmed = confirmed
+        self.log = log
+        self.clock = clock
+        self.spd = False
+        self.state = "CLOSED"
+        self.mss = mss
+        self.small = bytearray()
+        self.buffer = bytearray()
+        self.received = {}
+        self.batch = []
+        self.pending = None
+        self.closing = self.peer_fin = False
+        self.sn = self.an = 0
+
+    def write(self, data):
+        if self.closing:
+            return False
+        self.small.extend(data)
+        self.nagle()
+        if self.state == "CLOSED":
+            self.start("SYN_SENT", SYN)
+        else:
+            self.pump()
+        return True
+
+    def start(self, state, flags):
+        self.state = state
+        self.sn = random.randrange(256)
+        self.send_control(flags)
+
+    def send_control(self, flags):
+        item = self.pack(Segment(self.sn, self.an, flags))
+        if flags & (SYN | FIN):
+            self.pending = item
+            self.deadline = self.clock() + RTO
+        self.transmit(*item)
+
+    def nagle(self):
+        # Пока есть неподтверждённые данные, допускаем в очередь
+        # сегментации только полные блоки. Остаток ждёт ACK.
+        size = len(self.small)
+        if self.pending and self.pending[0].data:
+            size -= size % self.mss
+        self.buffer.extend(self.small[:size])
+        del self.small[:size]
+        if self.small:
+            self.log(f"Nagle: {len(self.small)} bytes waiting for ACK")
+
+    def pump(self):
+        if self.state not in ("ESTABLISHED", "CLOSE_WAIT") or self.pending:
+            return False
+        # Маятник: даже готовый полный блок ждёт ответа на предыдущий.
+        self.nagle()
+        if not self.buffer:
+            if self.closing:
+                self.state = "LAST_ACK" if self.peer_fin else "FIN_WAIT_1"
+                self.send_control(FIN | ACK)
+                return True
+            return False
+
+        first = self.pack(Segment(self.sn, self.an, ACK, bytes(self.buffer[:self.mss])))
+        batch = [first]
+        size = len(first[0].data)
+        if self.spd and len(self.buffer) > size:
+            # В пределах одной пары AN не должен сделать полный оборот.
+            tail = bytes(self.buffer[size:255])
+            batch.append(self.pack(Segment(first[0].end, self.an, ACK, tail)))
+        self.second = batch[1] if len(batch) == 2 else None
+        self.pair_end = batch[-1][0].end
+        self.batch = emulate_spd(batch, self.log) if self.spd else batch
+        self.swapped = self.second is not None and self.batch[0] is self.second
+        self.next_attempt(first)
+        return True
+
+    def next_attempt(self, original):
+        self.pending = original
+        self.deadline = self.clock() + RTO
+        item = self.batch.pop(0)
+        if item is not None:
+            self.transmit(*item)
+
+    def tick(self):
+        if self.pending and self.clock() >= self.deadline:
+            seg, frame = self.pending
+            self.log(f"Timeout: retry SN={seg.sn}")
+            self.deadline = self.clock() + RTO
+            self.transmit(seg, frame)
+        if self.state == "TIME_WAIT" and self.clock() >= self.deadline:
+            self.state = "CLOSED"
+            self.closing = self.peer_fin = False
+            self.an = 0
+            self.received.clear()
+
+    def acknowledge(self, number):
+        if not self.pending:
+            return
+        first = self.pending[0]
+        if first.data:
+            count = (number - self.sn) % 256
+            if count == 0 and self.batch and self.swapped:
+                # После перестановки пришёл ACK прежней границы.
+                self.next_attempt(self.pending)
+                return
+            if number != first.end and not (self.swapped and number == self.pair_end):
+                return
+            del self.buffer[:count]
+            self.confirmed(count)
+            if self.batch and number == first.end and self.batch[0] is not self.pending:
+                self.sn = number
+                self.next_attempt(self.second)
+                return
+            self.batch.clear()
+        elif number != first.end:
+            return
+        elif first.flags & SYN:
+            self.state = "ESTABLISHED"
+        elif self.state == "FIN_WAIT_1":
+            self.state = "FIN_WAIT_2"
+        elif self.state in ("LAST_ACK", "CLOSING"):
+            self.time_wait()
+        self.sn = number
+        self.pending = None
+
+    def receive(self, seg):
+        if seg.flags & SYN:
+            if self.state == "CLOSED" and seg.flags == SYN:
+                self.an = seg.end
+                self.start("SYN_RCVD", SYN | ACK)
+            elif self.state in ("SYN_SENT", "SYN_RCVD"):
+                if seg.flags == SYN:
+                    self.an = seg.end
+                    self.state = "SYN_RCVD"
+                    self.send_control(SYN | ACK)
+                elif seg.an == self.pending[0].end:
+                    self.an = seg.end
+                    self.acknowledge(seg.an)
+                    self.send_control(ACK)
+                    self.pump()
+            elif seg.flags == SYN | ACK and self.state == "ESTABLISHED":
+                self.send_control(ACK)
+            return
+        if self.state in ("CLOSED", "SYN_SENT") or not seg.flags & ACK:
+            return
+        self.acknowledge(seg.an)
+        if self.state == "SYN_RCVD":
+            return
+        if seg.data and not self.peer_fin:
+            distance = (seg.sn - self.an) % 256
+            if distance == 0:
+                self.deliver(seg.data)
+                self.an = seg.end
+                if self.an in self.received:
+                    saved = self.received.pop(self.an)
+                    self.deliver(saved.data)
+                    self.an = saved.end
+                self.received.clear()
+            elif distance + len(seg.data) <= 255:
+                self.received[seg.sn] = seg
+                self.log(f"RX buffered SN={seg.sn}, expected {self.an}")
+            else:
+                self.log(f"RX duplicate SN={seg.sn}")
+        if seg.flags & FIN:
+            if seg.sn == self.an and not self.peer_fin:
+                self.an = seg.end
+                self.peer_fin = self.closing = True
+                if self.state == "FIN_WAIT_2":
+                    self.time_wait()
+                elif self.state == "FIN_WAIT_1":
+                    self.state = "CLOSING"
+                else:
+                    self.state = "CLOSE_WAIT"
+            self.send_control(ACK)
+        sent = self.pump()
+        if seg.data and not sent:
+            self.send_control(ACK)
+
+    def time_wait(self):
+        self.state = "TIME_WAIT"
+        self.deadline = self.clock() + 2 * RTO
+
+    def close(self):
+        if self.state in ("SYN_SENT", "SYN_RCVD"):
+            self.log("Handshake cancelled; queued data discarded")
+            self.buffer.clear()
+            self.small.clear()
+            self.pending = None
+            self.state = "CLOSED"
+            self.an = 0
+        elif self.state != "CLOSED":
+            self.closing = True
+            self.pump()

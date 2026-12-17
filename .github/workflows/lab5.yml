@@ -1,0 +1,39 @@
+name: Lab 5 Windows
+on:
+  push:
+    branches: [main]
+    paths: ['lab5/*.py', 'lab5/build_exe.bat', '.github/workflows/lab5.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: lab5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: .\build_exe.bat
+      - run: python -X utf8 test_lr5.py
+      - name: Check executable window
+        run: |
+          $app = Start-Process .\dist\SerialLink_LR5.exe -PassThru
+          for ($i = 0; $i -lt 40; $i++) {
+            $window = Get-Process SerialLink_LR5 -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'SerialLink (LR5)'
+            if ($window) {
+              $window.CloseMainWindow()
+              exit 0
+            }
+            Start-Sleep -Milliseconds 500
+          }
+          throw 'SerialLink window did not appear'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SerialLink_LR5
+          path: lab5/dist/SerialLink_LR5.exe
+          if-no-files-found: error
