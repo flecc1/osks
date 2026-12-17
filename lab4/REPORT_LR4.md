@@ -137,10 +137,6 @@ class SerialApp:
         if not self.tx_access:
             self.commit_byte()
             return
-        self.access_status(
-            f"byte {self.tx_byte_index}, attempt {self.tx_attempt + 1}; "
-            f"collision window {COLLISION_WINDOW_MS} ms"
-        )
         # Байт уже отправлен. Проверка коллизии выполняется после окна.
         self.schedule_transmission(COLLISION_WINDOW_MS, self.detect_collision)
 ```
@@ -156,8 +152,8 @@ class SerialApp:
         # Индекс остаётся прежним. Отмечаем каждую коллизию.
         self.tx_attempt += 1
         self.status_text.configure(state="normal")
-        self.status_text.insert("7.end", "* ")
-        self.status_text.see("7.end")
+        self.status_text.insert("6.end", "* ")
+        self.status_text.see("6.end")
         self.status_text.configure(state="disabled")
         if self.tx_attempt >= MAX_ATTEMPTS:
             self.fail_transmission(f"{MAX_ATTEMPTS} collisions for one byte; frame aborted")

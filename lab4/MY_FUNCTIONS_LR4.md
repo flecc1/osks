@@ -77,11 +77,7 @@
 5. `if not self.tx_access:` — Проверяем, выключена ли эмуляция доступа.
 6. `self.commit_byte()` — Сразу переходим дальше.
 7. `return` — Выходим без запуска окна.
-8. `self.access_status(` — Начинаем формировать сообщение состояния.
-9. `f"byte {self.tx_byte_index}, attempt {self.tx_attempt + 1}; "` — Показываем индекс и номер попытки, начиная с единицы.
-10. `f"collision window {COLLISION_WINDOW_MS} ms"` — Добавляем длительность окна.
-11. `)` — Завершаем вызов.
-12. `self.schedule_transmission(COLLISION_WINDOW_MS, self.detect_collision)` — Через 200 мс планировщик вызовет проверку коллизии.
+8. `self.schedule_transmission(COLLISION_WINDOW_MS, self.detect_collision)` — Через 200 мс планировщик вызовет проверку коллизии.
 
 ## 5. `detect_collision(self)`
 
@@ -93,8 +89,8 @@
 4. `return` — Завершаем успешную попытку.
 5. `self.tx_attempt += 1` — При числе меньше 0,30 считаем ещё одну коллизию.
 6. `self.status_text.configure(state="normal")` — Разрешаем редактирование статуса.
-7. `self.status_text.insert("7.end", "* ")` — В конец седьмой строки добавляем звёздочку и пробел.
-8. `self.status_text.see("7.end")` — Прокручиваем до новой звёздочки.
+7. `self.status_text.insert("6.end", "* ")` — В конец шестой строки добавляем звёздочку и пробел.
+8. `self.status_text.see("6.end")` — Прокручиваем до новой звёздочки.
 9. `self.status_text.configure(state="disabled")` — Снова запрещаем ручную правку.
 10. `if self.tx_attempt >= MAX_ATTEMPTS:` — Проверяем, достигнут ли предел 16.
 11. `self.fail_transmission(f"{MAX_ATTEMPTS} collisions for one byte; frame aborted")` — Останавливаем передачу и сообщаем причину.
