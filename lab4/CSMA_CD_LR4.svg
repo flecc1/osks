@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="1040" viewBox="0 0 760 1040" color="#151515" role="img" aria-label="Блок-схема передачи одного байта по CSMA/CD, вариант 2">
-<rect width="760" height="1040" fill="white"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="930" height="1160" viewBox="-170 0 930 1160" color="#151515" role="img" aria-label="Блок-схема передачи одного байта по CSMA/CD, вариант 2">
+<rect x="-170" width="930" height="1160" fill="white"/>
 <defs><marker id="arr4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path fill="currentColor" d="M0 0L10 5 0 10Z"/></marker></defs>
 <g font-family="Arial,sans-serif" font-size="17" text-anchor="middle" fill="currentColor">
 <g stroke="currentColor" stroke-width="1.6" fill="none"><ellipse cx="210" cy="32" rx="130" ry="24"/></g>
@@ -36,15 +36,19 @@
 <text x="210" y="726">Увеличить индекс</text>
 <text x="210" y="747">Обнулить n и перейти</text>
 <text x="210" y="768">к следующему байту</text>
-<ellipse cx="210" cy="997" rx="100" ry="27" stroke="currentColor" stroke-width="1.6" fill="none"/>
-<text x="210" y="1003">Конец</text>
+<ellipse cx="210" cy="1110" rx="100" ry="27" stroke="currentColor" stroke-width="1.6" fill="none"/>
+<text x="210" y="1116">Конец</text>
 <path d="M210 56V82" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
 <path d="M210 130V164" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
 <path d="M210 258V304" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
-<text x="233" y="285">Да</text>
-<path d="M68 211H22V741H79" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
-<text x="45" y="203">Нет</text>
-<text x="45" y="485" transform="rotate(-90 45 485)">Отправить байт через COM без ожидания</text>
+<text x="185" y="277">Да</text>
+<path d="M68 211H-56V446" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<text x="8" y="203">Нет</text>
+<rect x="-150" y="446" width="188" height="92" stroke="currentColor" stroke-width="1.6" fill="none"/>
+<text x="-56" y="477">Отправить байт</text>
+<text x="-56" y="498">через COM</text>
+<text x="-56" y="519">без ожидания</text>
+<path d="M-56 538V741H79" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
 <path d="M352 354H419" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
 <text x="385" y="346">Да</text>
 <path d="M535 327V282H210" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
@@ -56,12 +60,14 @@
 <path d="M210 665V704" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
 <text x="236" y="689">Нет</text>
 <path d="M535 658V699" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
-<path d="M410 741H365V997H310" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<path d="M410 741H365V986" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
 <text x="386" y="728">Да</text>
 <path d="M535 783V820" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
 <text x="559" y="807">Нет</text>
 <path d="M710 885H738V282H535" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
-<path d="M210 778V970" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
-<text x="345" y="884" transform="rotate(-90 345 884)">Прервать сообщение</text>
-<text x="165" y="888">Успех</text>
+<path d="M210 778V1083" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
+<rect x="250" y="986" width="230" height="64" stroke="currentColor" stroke-width="1.6" fill="none"/>
+<text x="365" y="1013">Прервать передачу</text>
+<text x="365" y="1034">сообщения</text>
+<path d="M365 1050V1110H310" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arr4)"/>
 <circle cx="210" cy="282" r="3"/><circle cx="535" cy="282" r="3"/></g></svg>
