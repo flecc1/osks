@@ -87,6 +87,8 @@ def tick(self):
             self.closing = self.peer_fin = False
             self.an = 0
             self.received.clear()
+            self.my_turn = False
+            self.first_size = None
 ```
 
 ### Приём сегмента после разбора кадра
