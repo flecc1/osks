@@ -148,7 +148,10 @@ class Link(unittest.TestCase):
             for _ in range(3):
                 self.step()
         self.assertFalse(self.wire)
-        self.now = 1.1
+        self.now = 4.999
+        self.a.tick()
+        self.assertFalse(self.wire)
+        self.now = 5.0
         self.a.tick()
         self.step()
         self.wire.clear()  # потеря ACK

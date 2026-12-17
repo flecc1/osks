@@ -5,7 +5,8 @@ import time
 
 FIN, SYN, ACK = 1, 2, 16
 LOSS, SWAP = 0.20, 0.30
-RTO = 1.0  # при 9600 бит/с даже два кадра по 200 байт занимают < 0,5 с
+RTO = 5.0  # ожидание подтверждения до повтора, секунды
+TIME_WAIT_SECONDS = 2.0  # отдельный таймер завершения соединения
 
 
 @dataclass(frozen=True)
@@ -248,7 +249,7 @@ class Tcp:
 
     def time_wait(self):
         self.state = "TIME_WAIT"
-        self.deadline = self.clock() + 2 * RTO
+        self.deadline = self.clock() + TIME_WAIT_SECONDS
 
     def close(self):
         if self.state in ("SYN_SENT", "SYN_RCVD"):

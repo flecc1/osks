@@ -28,7 +28,8 @@ def write_characters(self, text):
 
 ```python
 LOSS, SWAP = 0.20, 0.30
-RTO = 1.0  # при 9600 бит/с даже два кадра по 200 байт занимают < 0,5 с
+RTO = 5.0  # ожидание подтверждения до повтора, секунды
+TIME_WAIT_SECONDS = 2.0  # отдельный таймер завершения соединения
 
 
 def emulate_spd(batch, log, rng=random):
