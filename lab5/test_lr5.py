@@ -195,6 +195,16 @@ class Link(unittest.TestCase):
             self.assertEqual(self.output[1][:len(msg)], msg, seed)
             self.assertEqual(self.count, list(map(len, reversed(self.output))))
 
+    def test_unchanged_sent_skips_redraw(self):
+        app = m.SerialApp.__new__(m.SerialApp)
+        app.status_text = Mock()
+        app.status_text.get.return_value = "Sent: 0 characters"
+        app.show_status("Sent: 0 characters")
+        app.status_text.delete.assert_not_called()
+        app.status_text.insert.assert_not_called()
+        app.show_status("Sent: 6 characters")
+        app.status_text.insert.assert_called_once_with("1.0", "Sent: 6 characters")
+
     def test_fields(self):
         for flags, expected in [(SYN, "SYN=1,ACK=0,FIN=0"),
                                 (SYN | ACK, "SYN=1,ACK=1,FIN=0"),
@@ -218,6 +228,8 @@ class Link(unittest.TestCase):
     def test_controls(self):
         root = m.tk.Tk()
         app = m.SerialApp(root)
+        self.assertNotIn("CSMA/CD:", app.status_text.get("1.0", "end"))
+        self.assertEqual(app.status_text.get("6.0", "6.end"), "Collisions: ")
         app.tcp_button.invoke()
         self.assertTrue(all(b.instate(["disabled"]) for b in app.legacy_buttons))
         app.serial_port = Mock(bytesize=8)
