@@ -72,7 +72,7 @@ class AccessTests(unittest.TestCase):
         return b''.join(call.args[0] for call in self.app.serial_port.write.call_args_list)
 
     def receive(self, wire, bits=8):
-        receiver = m.AttemptReceiver(self.app.received_events)
+        receiver = m.FrameParser()
         self.app.serial_port.bytesize = bits
         got = bytearray()
         self.app.deliver_data = got.extend
@@ -92,7 +92,7 @@ class AccessTests(unittest.TestCase):
             times = self.drain()
         self.assertEqual(times[:6], [0, 210, 200, 210, 200, 630])
         self.assertEqual([c.args[0] for c in slots.call_args_list], [2, 4])
-        self.assertTrue(self.wire().startswith(b'\x034\x024\x024\x01'))
+        self.assertTrue(self.wire().startswith(b'44' + m.FLAG))
         self.assertEqual(self.receive(self.wire()), b'AB')
         self.assertEqual(app.chars_sent, 2)
         self.assertEqual(sum(c.args == ('7.end', '* ') for c in app.status_text.insert.call_args_list), 2)
@@ -106,10 +106,9 @@ class AccessTests(unittest.TestCase):
             self.drain()
         self.assertEqual(slots.call_count, 15)
         self.assertEqual(slots.call_args.args, (1024,))
-        self.assertTrue(self.wire().startswith(b'\x03' + b'4\x02' * 16 + b'\x03'))
+        self.assertTrue(self.wire().startswith(b'4' * 16 + m.FLAG))
         self.assertEqual(self.receive(self.wire()), b'Y')
-        self.assertTrue(any("collision limit reached" in msg
-                            for _, msg in self.app.received_events.queue))
+
 
     def test_serial_reader_split_attempts(self):
         app = self.app
@@ -132,21 +131,26 @@ class AccessTests(unittest.TestCase):
         app.read_serial(port)
         events = list(app.received_events.queue)
         self.assertEqual(''.join(v for t, v in events if t == 'data'), 'A\x01B')
-        self.assertIn(('debug', 'RX 0x34: collision, byte discarded'), events)
+        self.assertEqual(sum(v.startswith("RX 0x34 ") for _, v in events), 2)
 
     def test_write_before_window_and_repeated_letters(self):
-        self.app.write_characters('ABBBC')
+        self.app.write_characters('ABBBC\n')
         # 11 байтов заголовка и A успешны, затем две коллизии на B.
         draws = [0.9, 0.9] * 12 + [0.9, 0.1] * 2 + [0.9, 0.9] * 20
         with patch.object(m.random, 'random', side_effect=draws) as draw, \
                 patch.object(m.random, 'randrange', return_value=0):
             self.steps.popleft()[1]()
-            self.assertEqual(self.wire(), b'\x034')
+            self.assertEqual(self.wire(), b'4')
             self.assertEqual(draw.call_count, 1)  # пока только прослушивание
             self.assertEqual(self.steps[0][0], 200)
             self.drain()
-        self.assertIn(b'A\x01B\x02B\x02B\x01B\x01B\x01C\x01', self.wire())
-        self.assertEqual(self.receive(self.wire()), b'ABBBC')
+        self.assertIn(b'ABBBBBC', self.wire())
+        self.assertEqual(self.receive(self.wire()), b'ABBBBBC\n')
+
+    def test_single_data_retry(self):
+        frame = m.build_frame(b'HELLO\n', 255)
+        wire = frame.wire.replace(b'HELLO', b'HEELLO')
+        self.assertEqual(self.receive(wire), b'HEELLO\n')
 
     def test_control_values_and_multiple_frames(self):
         self.app.access_emulation.get.return_value = False
@@ -157,21 +161,20 @@ class AccessTests(unittest.TestCase):
             self.app.write_characters(data.decode('ascii'))
             self.assertEqual(set(self.drain()), {0})
             mask = (1 << bits) - 1
+            self.assertEqual(self.wire(), b''.join(f.wire for f in m.build_frames(data, mask)))
             self.assertEqual(self.receive(self.wire(), bits), bytes(x & mask for x in data))
 
-    def test_lost_result_and_midstream_start(self):
-        self.app.access_emulation.get.return_value = False
-        self.app.write_characters('ABC')
-        self.app.write_characters('OK')
-        self.drain()
-        wire = self.wire()
-        lost = wire.index(b'A\x01B') + 1
-        self.assertEqual(self.receive(wire[:lost] + wire[lost+1:]), b'OK')
-        self.assertEqual(self.receive(wire[lost:]), b'OK')
-        self.assertEqual(self.receive(wire[:wire.index(b'\x03', 1)-1]), b'')
+    def test_collision_inside_flag_then_recovery(self):
+        self.app.write_characters('ABC\n')
+        self.app.write_characters('OK\n')
+        with patch.object(m.random, 'random', side_effect=[0.9, 0.9, 0.9, 0.1] + [0.9] * 120), \
+                patch.object(m.random, 'randrange', return_value=0):
+            self.drain()
+        self.assertTrue(self.wire().startswith(b'4550501-2'))
+        self.assertEqual(self.receive(self.wire()), b'OK\n')
 
-    def test_failed_result_write_stops_frame(self):
-        self.app.serial_port.write.side_effect = [2, 0]
+    def test_failed_write_stops_frame(self):
+        self.app.serial_port.write.side_effect = [0]
         self.app.access_emulation.get.return_value = False
         self.app.write_characters('X')
         self.drain()
@@ -203,7 +206,7 @@ class AccessTests(unittest.TestCase):
         app.access_emulation.set(False)
         app.write_characters('Привет 450501-2\n')
         root.update()
-        parser = m.AttemptReceiver(app.received_events)
+        parser = m.FrameParser()
         for byte in app.serial_port.read(app.serial_port.in_waiting):
             frame = parser.feed(byte, 255)
             if frame is not None:
