@@ -1191,7 +1191,7 @@ class SerialApp:
 
             if event_type == "segment":
                 if self.tcp_enabled.get() or self.tcp.state != "CLOSED":
-                    self.update_debug(f"RX SN={value.sn} AN={value.an} Flags={value.flags} DataLen={len(value.data)}")
+                    self.update_debug(f"RX {value.debug_fields()}")
                     self.tcp.receive(value)
             elif event_type == "data":
                 self.output_text.configure(state="normal")
@@ -1402,7 +1402,7 @@ class SerialApp:
         self.history.insert(tk.END, seg.fields(byte_to_symbol))
         self.history.see(tk.END)
         self.history.configure(state="disabled")
-        self.update_debug(f"TX SN={seg.sn} AN={seg.an} Flags={seg.flags} DataLen={len(seg.data)}")
+        self.update_debug(f"TX {seg.debug_fields()}")
 
     def on_closing(self):
         if self.tcp.state == "CLOSED":

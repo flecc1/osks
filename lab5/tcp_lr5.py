@@ -20,9 +20,14 @@ class Segment:
         return (self.sn + len(self.data) + bool(self.flags & (SYN | FIN))) % 256
 
     def fields(self, symbol):
-        values = (("SN", self.sn), ("AN", self.an), ("SYN", self.flags & SYN),
-                  ("ACK", self.flags & ACK), ("FIN", self.flags & FIN))
-        return ",".join(f"{key}={symbol(value)}" for key, value in values)
+        # SN и AN — байты, каждый флаг — один бит с символом 0 или 1.
+        return (f"SN={symbol(self.sn)},AN={symbol(self.an)},"
+                f"SYN={int(bool(self.flags & SYN))},"
+                f"ACK={int(bool(self.flags & ACK))},"
+                f"FIN={int(bool(self.flags & FIN))}")
+
+    def debug_fields(self):
+        return f"{self.fields(str)} Flags={self.flags} DataLen={len(self.data)}"
 
 
 def emulate_spd(batch, log, rng=random):

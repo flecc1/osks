@@ -162,6 +162,16 @@ class Link(unittest.TestCase):
             self.assertEqual(self.output, [msg[::-1], msg], seed)
             self.assertEqual(self.count, [len(msg)]*2)
 
+    def test_fields(self):
+        for flags, expected in [(SYN, "SYN=1,ACK=0,FIN=0"),
+                                (SYN | ACK, "SYN=1,ACK=1,FIN=0"),
+                                (ACK, "SYN=0,ACK=1,FIN=0"),
+                                (FIN | ACK, "SYN=0,ACK=1,FIN=1")]:
+            seg = Segment(65, 0, flags)
+            self.assertEqual(seg.fields(m.byte_to_symbol), "SN=A,AN=?," + expected)
+            self.assertEqual(seg.debug_fields(),
+                             f"SN=65,AN=0,{expected} Flags={flags} DataLen=0")
+
     def test_uart(self):
         for bits in range(5, 9):
             seg = Segment(255, 199, ACK, b'450501-' * 30)
@@ -177,6 +187,12 @@ class Link(unittest.TestCase):
         app = m.SerialApp(root)
         app.tcp_button.invoke()
         self.assertTrue(all(b.instate(["disabled"]) for b in app.legacy_buttons))
+        app.serial_port = Mock(bytesize=8)
+        app.serial_port.write.side_effect = len
+        for seg in (Segment(65, 0, SYN), Segment(66, 67, ACK)):
+            app.transmit_segment(*app.pack_segment(seg))
+        self.assertEqual(app.history.get("1.0", "end-1c"),
+                         "SN=A,AN=?,SYN=1,ACK=0,FIN=0 SN=B,AN=C,SYN=0,ACK=1,FIN=0")
         app.spd_button.invoke()
         self.assertTrue(app.tcp.spd)
         app.tcp_button.invoke()
