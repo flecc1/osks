@@ -2,25 +2,17 @@
 
 ## 1 Описание выполненной части работы
 
-В составе бригады мной реализованы эмуляция коллизий, окно коллизий, передача данных через COM-порт и отправка признака результата каждой попытки. Доработаны методы отправки сообщений, эмуляции ошибок и проверки принятых кадров.
+В составе бригады мной реализованы эмуляция коллизий, окно коллизий, передача байтов через COM-порт и обработка повторов. Доработаны методы отправки сообщений, эмуляции ошибок и проверки принятых кадров.
 
 Язык программирования — Python 3. Среда программирования — **[указать использованную IDE или редактор]**. Для работы с COM-портом использовалась библиотека `pyserial`, для отображения состояния и отсчёта времени — `tkinter`.
 
 ## 1.1 Фрагменты кода программы
 
-В изменённых методах ЛР3 многоточием обозначены прежние участки кода. Новые функции ЛР4 приведены полностью. Между методами многоточие обозначает пропущенные части класса `SerialApp`.
+В изменённых методах ЛР3 многоточием обозначены прежние участки кода. Новые функции ЛР4 приведены полностью.
 
 ### Параметры алгоритма
 
 ```python
-# Отдельные коды для результата, начала кадра и экранирования.
-# Все значения помещаются даже в 5 информационных битов.
-TX_OK = 0x01
-TX_COLLISION = 0x02
-TX_SYNC = 0x03
-TX_ESCAPE = 0x04
-CONTROL_BYTES = (TX_OK, TX_COLLISION, TX_SYNC, TX_ESCAPE)
-
 # По варианту 2 при каждой проверке канал занят с вероятностью 20 %.
 CHANNEL_BUSY_PROBABILITY = 0.20
 
@@ -95,53 +87,51 @@ class SerialApp:
 
 Эмуляция ошибки выполняется при подготовке кадра один раз. При повторной попытке после коллизии передатчик берёт тот же байт из уже подготовленного кадра.
 
-**Проверка принятого кадра — `handle_frame`.** Если передача оборвалась в конце кадра, первые байты следующего флага могут занять место недостающих байтов. Тогда полученная длина совпадёт с ожидаемой. Чтобы выявить такой обрыв, после проверки длины я добавил проверку поля `Reserved`.
+**Проверка принятого кадра — `handle_frame`.** Если повторы сдвинули поля, проверяем резерв и ищем конец строки. Соседние одинаковые байты позволяют предположить повтор. Выведенную таким способом строку помечаем в Debug как непроверенную. Обычный кадр проверяем кодом Хэмминга, как в ЛР3.
 
 ```python
     def handle_frame(self, frame):
         ...
+        data_len = int.from_bytes(
+            frame[DEST_LEN + SRC_LEN:HEAD_LEN], "big"
+        )
+        expected_len = HEAD_LEN + data_len + TAIL_LEN
+        if data_len == 0:
+            self.received_events.put(("debug", "RX: empty or shifted header discarded"))
+            return
         if data_len > MAX_DATA_LEN:
             ...
+        elif len(frame) > expected_len and not any(frame[-RESERVED_LEN:]):
+            # Без признаков результата можно показать лишь наблюдаемую
+            # строку. Не выдаём её за проверенные кодом Хэмминга данные.
+            body = frame[HEAD_LEN:-TAIL_LEN]
+            end = body.find(b"\n") + 1
+            if (end > data_len
+                    and sum(a == b for a, b in zip(body[:end], body[1:end])) >= end - data_len):
+                self.received_events.put(("debug", "RX: shifted frame, unverified data with repeats"))
+                self.deliver_data(body[:end])
+            else:
+                self.received_events.put(("debug", "RX: shifted frame discarded"))
         elif len(frame) != expected_len:
             ...
         elif any(frame[-RESERVED_LEN:]):
-            # По формату ЛР3 последние 8 байтов равны нулю.
-            # Если хотя бы один байт ненулевой, отклоняем кадр.
+            # При обрыве за 1–7 байтов до конца часть следующего флага
+            # может заполнить хвост. В ЛР3 все восемь байтов резерва нулевые.
             self.received_events.put((
                 "frame_error", "Incomplete or damaged frame: invalid reserved bytes",
             ))
         else:
-            # Кадр прошёл проверку. Далее проверяем данные кодом Хэмминга.
             ...
-
-    ...
 ```
 
 ### Новые функции ЛР4
 
-Функция `encode_attempt` объявлена вне класса. Остальные четыре метода входят в класс `SerialApp`. В каждой попытке сначала отправляется значение байта, затем отдельным вызовом передаётся результат. Приёмник временно хранит значение до получения результата.
-
-**Экранирование данных перед записью в порт — `encode_attempt`.**
-
-```python
-def encode_attempt(byte, bits):
-    """Экранируем управляющие значения после применения маски UART."""
-    byte &= (1 << bits) - 1
-    if byte in CONTROL_BYTES:
-        # 0x11..0x14 помещаются даже в 5 бит.
-        return bytes((TX_ESCAPE, byte + 0x10))
-    return bytes((byte,))
-```
-
-**Передача байта и запуск окна коллизий — `begin_attempt`.**
+**Начало попытки — `begin_attempt`.** Записываем байт до запуска таймера. При отключённой эмуляции сразу переходим дальше.
 
 ```python
     def begin_attempt(self):
-        # Метка начала кадра отправляется один раз, даже при повторе байта 0.
-        data = encode_attempt(self.tx_wire[self.tx_byte_index], self.tx_bits)
-        if self.tx_byte_index == 0 and self.tx_attempt == 0:
-            data = bytes([TX_SYNC]) + data
-        # Передаём данные до запуска окна коллизий.
+        # До проверки коллизии отправляем ровно один байт кадра ЛР3.
+        data = self.tx_wire[self.tx_byte_index:self.tx_byte_index + 1]
         if not self.write_port(data):
             return
         if not self.tx_access:
@@ -151,21 +141,19 @@ def encode_attempt(byte, bits):
             f"byte {self.tx_byte_index}, attempt {self.tx_attempt + 1}; "
             f"collision window {COLLISION_WINDOW_MS} ms"
         )
-        # Байт уже отправлен. Приёмник ждёт решения до конца окна.
+        # Байт уже отправлен. Проверка коллизии выполняется после окна.
         self.schedule_transmission(COLLISION_WINDOW_MS, self.detect_collision)
 ```
 
-**Определение результата и обработка коллизии — `detect_collision`.**
+**Обнаружение коллизии — `detect_collision`.** После окна проверяем результат. При 16-й коллизии останавливаем передачу сообщения.
 
 ```python
     def detect_collision(self):
-        # Число ниже 0,30 означает коллизию. Иначе попытка успешна.
+        # Числа от 0,30 до 1 (не включая 1) означают успех.
         if random.random() >= COLLISION_PROBABILITY:
             self.commit_byte()
             return
-        # Приёмник отбросит временный байт. Индекс сохраняем для повтора.
-        if not self.write_port(bytes([TX_COLLISION])):
-            return
+        # Индекс остаётся прежним. Отмечаем каждую коллизию.
         self.tx_attempt += 1
         self.status_text.configure(state="normal")
         self.status_text.insert("7.end", "* ")
@@ -177,7 +165,7 @@ def encode_attempt(byte, bits):
         self.backoff()
 ```
 
-**Запись данных и служебных признаков в COM-порт — `write_port`.**
+**Запись в порт — `write_port`.** Проверяем настройки и результат записи. При ошибке прерываем передачу.
 
 ```python
     def write_port(self, data):
@@ -187,7 +175,7 @@ def encode_attempt(byte, bits):
                 raise serial.SerialException("COM port closed")
             if port.bytesize != self.tx_bits:
                 raise serial.SerialException("Data bits changed during transmission")
-            # Экранирование и метка начала могут удлинить запись.
+            # Проверяем, сколько байтов принял драйвер.
             written = port.write(data)
             if written != len(data):
                 raise serial.SerialTimeoutException("Incomplete write")
@@ -197,16 +185,12 @@ def encode_attempt(byte, bits):
         return True
 ```
 
-**Подтверждение успешной попытки — `commit_byte`.**
+**Переход к следующему байту — `commit_byte`.** Сбрасываем счётчик для нового байта и планируем проверку канала.
 
 ```python
     def commit_byte(self):
-        # Только после доставки признака успеха драйверу меняем индекс.
-        if not self.write_port(bytes([TX_OK])):
-            return
+        # Попытка успешна, можно перейти к следующему байту.
         self.tx_byte_index += 1
         self.tx_attempt = 0  # коллизии относятся к отдельному байту
         self.schedule_transmission(0, self.sense_channel)
 ```
-
-Например, при двух коллизиях на букве B через порт последовательно проходят пары `42 02`, `42 02`, `42 01` (в шестнадцатеричном виде). Приёмник отбрасывает первые две попытки и добавляет в кадр одну B. В окне состояния передатчика появляются две звёздочки.

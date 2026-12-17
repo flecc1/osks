@@ -21,7 +21,7 @@
 <g stroke="currentColor" stroke-width="1.6" fill="none"><path d="M67 620l143 -45 143 45 -143 45Z"/></g>
 <text x="210" y="626">Есть коллизия?</text>
 <g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="410" y="582" width="250" height="76"/></g>
-<text x="535" y="605">Передать 02 (коллизия)</text>
+<text x="535" y="605">Сохранить индекс байта</text>
 <text x="535" y="626">n = n + 1</text>
 <text x="535" y="647">Вывести «* »</text>
 <g stroke="currentColor" stroke-width="1.6" fill="none"><path d="M410 741l125 -42 125 42 -125 42Z"/></g>
@@ -33,7 +33,7 @@
 <text x="550" y="914">r от 0 до 2ᵏ − 1 включительно</text>
 <text x="550" y="938">Ждать r × 210 мс</text>
 <g stroke="currentColor" stroke-width="1.6" fill="none"><rect x="79" y="704" width="262" height="74"/></g>
-<text x="210" y="726">Передать 01 (успех)</text>
+<text x="210" y="726">Увеличить индекс</text>
 <text x="210" y="747">Обнулить n и перейти</text>
 <text x="210" y="768">к следующему байту</text>
 <ellipse cx="210" cy="997" rx="100" ry="27" stroke="currentColor" stroke-width="1.6" fill="none"/>
