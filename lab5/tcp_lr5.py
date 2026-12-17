@@ -62,6 +62,8 @@ class Tcp:
         self.received = {}
         self.batch = []
         self.pending = None
+        self.deadline = None
+        self.fin_bytes = 0
         self.closing = self.peer_fin = False
         self.sn = self.an = 0
         self.my_turn = False
@@ -142,22 +144,53 @@ class Tcp:
         self.pair_end = batch[-1][0].end
         self.batch = emulate_spd(batch, self.log) if self.spd else batch
         self.swapped = self.second is not None and self.batch[0] is self.second
+        if self.batch[0] is None and self.batch[-1] is first:
+            # При потере опередившего блока таймер вернёт первый по порядку.
+            # Второй останется в буфере до передачи хода.
+            self.batch[1] = self.second
         self.next_attempt(first)
         return True
 
     def next_attempt(self, original):
         self.pending = original
-        self.deadline = self.clock() + RTO
         item = self.batch.pop(0)
-        if item is not None:
-            self.transmit(*item)
+        # В модели СПД известна потеря. Молчание пользователя потерей не является.
+        if item is None or self.transmit(*item) is False:
+            self.deadline = self.clock() + RTO
+        else:
+            self.deadline = None
+            self.finish_if_ready()
+
+    @property
+    def outstanding(self):
+        if not self.pending or not self.pending[0].data:
+            return self.fin_bytes
+        if self.swapped and not self.batch:
+            return (self.pair_end - self.sn) % 256
+        return len(self.pending[0].data)
+
+    def finish_if_ready(self):
+        # FIN следует за уже переданными байтами. Его ACK подтвердит и их.
+        if (not self.closing or self.state not in ("ESTABLISHED", "CLOSE_WAIT")
+                or not self.pending or self.deadline is not None
+                or self.batch or self.small):
+            return
+        end = self.pair_end if self.swapped else self.pending[0].end
+        if len(self.buffer) != (end - self.sn) % 256:
+            return
+        self.fin_bytes = len(self.buffer)
+        self.sn = end
+        self.state = "LAST_ACK" if self.peer_fin else "FIN_WAIT_1"
+        self.send_control(FIN | ACK)
 
     def tick(self):
-        if self.pending and self.clock() >= self.deadline:
+        if self.pending and self.deadline is not None and self.clock() >= self.deadline:
             seg, frame = self.pending
             self.log(f"Timeout: retry SN={seg.sn}")
             self.deadline = self.clock() + RTO
-            self.transmit(seg, frame)
+            if self.transmit(seg, frame) is not False and seg.data:
+                self.deadline = None
+                self.finish_if_ready()
         if self.state == "TIME_WAIT" and self.clock() >= self.deadline:
             self.state = "CLOSED"
             self.closing = self.peer_fin = False
@@ -190,6 +223,10 @@ class Tcp:
             self.state = "FIN_WAIT_2"
         elif self.state in ("LAST_ACK", "CLOSING"):
             self.time_wait()
+        if first.flags & FIN and self.fin_bytes:
+            self.confirmed(self.fin_bytes)
+            del self.buffer[:self.fin_bytes]
+            self.fin_bytes = 0
         self.sn = number
         self.pending = None
 
@@ -200,6 +237,12 @@ class Tcp:
                 self.start("SYN_RCVD", SYN | ACK)
             elif self.state in ("SYN_SENT", "SYN_RCVD"):
                 if seg.flags == SYN:
+                    # Одновременное открытие: первым передаёт меньший ISN.
+                    if self.state == "SYN_SENT" and self.sn == seg.sn:
+                        self.sn = (self.sn + random.randrange(1, 256)) % 256
+                        self.send_control(SYN)
+                        return
+                    self.my_turn = self.sn < seg.sn
                     self.an = seg.end
                     self.state = "SYN_RCVD"
                     self.send_control(SYN | ACK)
@@ -216,6 +259,7 @@ class Tcp:
         self.acknowledge(seg.an)
         if self.state == "SYN_RCVD":
             return
+        distance = 0
         if seg.data and not self.peer_fin:
             distance = (seg.sn - self.an) % 256
             if distance == 0:
@@ -243,9 +287,11 @@ class Tcp:
                 else:
                     self.state = "CLOSE_WAIT"
             self.send_control(ACK)
-        sent = self.pump()
-        if seg.data and not sent:
+        # Обычный ACK уйдёт с ответным текстом. При пропуске нужен прежний
+        # AN немедленно. После FIN ответных данных может больше не быть.
+        if seg.data and (distance != 0 or self.state.startswith("FIN_WAIT")):
             self.send_control(ACK)
+        self.pump()
 
     def time_wait(self):
         self.state = "TIME_WAIT"
@@ -264,3 +310,4 @@ class Tcp:
         elif self.state != "CLOSED":
             self.closing = True
             self.pump()
+            self.finish_if_ready()

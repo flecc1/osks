@@ -79,7 +79,7 @@ class Link(unittest.TestCase):
         for _ in range(500):
             if self.wire:
                 self.step()
-            elif self.a.pending or self.b.pending:
+            elif any(t.pending and t.deadline is not None for t in (self.a, self.b)):
                 self.now += RTO + 0.1
                 self.a.tick()
                 self.b.tick()
@@ -98,10 +98,10 @@ class Link(unittest.TestCase):
         self.assertEqual(self.a.small, b"bc")
         self.assertEqual(len(self.wire), 1)
         self.assertEqual(self.step().data, b'a')
-        self.assertEqual(self.step().an, 1)
+        self.assertEqual(self.b.an, 1)
         self.assertFalse(self.wire)
         self.b.write(b"reply")
-        self.step()
+        self.assertEqual(self.step().an, 1)
         self.assertEqual(self.step().data, b'bc')
         self.drain()
         self.a.close()
@@ -137,6 +137,8 @@ class Link(unittest.TestCase):
             self.assertFalse(self.output[1])
             self.assertEqual(self.step().an, self.a.sn)
             self.step()
+            self.assertFalse(self.wire)
+            self.b.write(b"reply")
             self.assertEqual(self.step().an, second.end)
         self.assertEqual(self.output[1], b'a'*179 + b'b'*40)
         self.assertEqual(self.count[0], 219)
@@ -153,11 +155,32 @@ class Link(unittest.TestCase):
         self.assertFalse(self.wire)
         self.now = 5.0
         self.a.tick()
-        self.step()
-        self.wire.clear()  # потеря ACK
+        first = self.step()
+        self.assertFalse(self.wire)
+        self.b.receive(first)  # дубликат
         self.drain()
         self.assertEqual(self.output[1], b'abc')
         self.assertEqual(self.count[0], 3)
+
+    def test_close_after_loss_or_reorder(self):
+        for swap in (False, True):
+            for loss in (0, 1, None):
+                self.setUp()
+                self.a.spd = True
+                draws = [0.1 if swap else 0.9, 0.1 if loss is not None else 0.9]
+                with patch("tcp_lr5.random.random", side_effect=draws), \
+                     patch("tcp_lr5.random.randrange", side_effect=[9, 50, loss]):
+                    data = b"A"*179 + b"B"*40
+                    self.a.write(data)
+                    self.drain()
+                    if len(self.output[1]) < len(data):
+                        self.b.write(b"ok")
+                        self.drain()
+                    self.a.close()
+                    self.drain()
+                    self.assertEqual(self.output[1], data)
+                    self.assertEqual(self.count[0], len(data))
+                    self.assertEqual((self.a.state, self.b.state), ("TIME_WAIT",)*2)
 
     def test_pendulum(self):
         for early in (True, False):
@@ -187,15 +210,19 @@ class Link(unittest.TestCase):
             self.drain()
             # Разная длина сегментов требует дополнительных ходов.
             for _ in range(40):
-                if self.a.buffer and not self.a.my_turn:
+                if len(self.output[0]) >= len(msg) and len(self.output[1]) >= len(msg):
+                    break
+                if self.b.my_turn and not self.b.buffer:
                     self.b.write(b"+")
-                elif self.b.buffer and not self.b.my_turn:
+                elif self.a.my_turn and not self.a.buffer:
                     self.a.write(b"+")
                 else:
                     break
                 self.drain()
             self.assertEqual(self.output[0][:len(msg)], msg[::-1], seed)
             self.assertEqual(self.output[1][:len(msg)], msg, seed)
+            self.a.close()
+            self.drain()
             self.assertEqual(self.count, list(map(len, reversed(self.output))))
 
     def test_unchanged_sent_skips_redraw(self):

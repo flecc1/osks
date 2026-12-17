@@ -1370,7 +1370,9 @@ class SerialApp:
         state = self.tcp.state if self.tcp_enabled.get() or self.disabling else "off"
         if state == "ESTABLISHED":
             turn = "Your turn" if self.tcp.my_turn else "Waiting for reply"
-            state += f" | {turn} | Queued: {len(self.tcp.buffer) + len(self.tcp.small)} B"
+            waiting = self.tcp.outstanding
+            queued = len(self.tcp.buffer) + len(self.tcp.small) - waiting
+            state += f" | {turn} | Queued: {queued} B | Unacked: {waiting} B"
         title = f"TCP: {state} | TX history"
         if self.connection.cget("text") != title:
             self.connection.configure(text=title)
@@ -1386,7 +1388,7 @@ class SerialApp:
     def transmit_segment(self, seg, frame):
         self.tx_bits = self.serial_port.bytesize
         if not self.write_port(frame.wire):
-            return
+            return False
         self.show_frame_status(frame)
         self.history.configure(state="normal")
         if self.history.index("end-1c") != "1.0":
@@ -1395,6 +1397,7 @@ class SerialApp:
         self.history.see(tk.END)
         self.history.configure(state="disabled")
         self.update_debug(f"TX {seg.debug_fields()}")
+        return True
 
     def on_closing(self):
         if self.tcp.state == "CLOSED":
