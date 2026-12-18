@@ -20,7 +20,7 @@ class Segment:
 
     @property
     def end(self):
-        return (self.sn + len(self.data) + bool(self.flags & FIN)) % 256
+        return (self.sn + len(self.data) + bool(self.flags & (SYN | FIN))) % 256
 
     def fields(self, symbol):
         # History и Debug используют разные преобразования всех пяти полей.
