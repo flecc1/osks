@@ -5,6 +5,8 @@ import time
 
 FIN, SYN, ACK = 1, 2, 16
 LOSS, SWAP = 0.20, 0.30
+TX_BUFFER_SIZE = 716  # 4 × 179 байт, включая small и неподтверждённые данные
+RX_BUFFER_SIZE = 358  # 2 × 179 байт для сегментов, пришедших вне очереди
 RTO = 5.0  # ожидание подтверждения до повтора, секунды
 TIME_WAIT_SECONDS = 2.0  # отдельный таймер завершения соединения
 
@@ -69,19 +71,31 @@ class Tcp:
         self.my_turn = False
         self.first_size = None
 
+    @property
+    def tx_free(self):
+        return TX_BUFFER_SIZE - len(self.buffer) - len(self.small)
+
+    def enqueue(self, data):
+        """Принять только свободную часть. Остаток хранит источник данных."""
+        count = min(self.tx_free, len(data))
+        self.small.extend(data[:count])
+        return count
+
     def write(self, data):
-        if self.closing:
-            return False
-        self.small.extend(data)
+        if self.closing or not data:
+            return 0
+        accepted = self.enqueue(data)
+        if not accepted:
+            return 0
         self.nagle()
         if self.state == "CLOSED":
             # Не объединяем первый Enter с вводом во время рукопожатия.
-            self.first_size = len(data)
+            self.first_size = accepted
             self.my_turn = True
             self.start("SYN_SENT", SYN)
         else:
             self.pump()
-        return True
+        return accepted
 
     def start(self, state, flags):
         self.state = state
@@ -224,8 +238,8 @@ class Tcp:
         elif self.state in ("LAST_ACK", "CLOSING"):
             self.time_wait()
         if first.flags & FIN and self.fin_bytes:
-            self.confirmed(self.fin_bytes)
             del self.buffer[:self.fin_bytes]
+            self.confirmed(self.fin_bytes)
             self.fin_bytes = 0
         self.sn = number
         self.pending = None
@@ -272,8 +286,13 @@ class Tcp:
                     self.an = saved.end
                 self.received.clear()
             elif distance + len(seg.data) <= 255:
-                self.received[seg.sn] = seg
-                self.log(f"RX buffered SN={seg.sn}, expected {self.an}")
+                # Ожидаемые байты выдаются сразу, даже когда буфер полон.
+                used = sum(len(part.data) for part in self.received.values())
+                if seg.sn not in self.received and used + len(seg.data) <= RX_BUFFER_SIZE:
+                    self.received[seg.sn] = seg
+                    self.log(f"RX buffered SN={seg.sn}, expected {self.an}")
+                # При нехватке места AN остаётся прежним. Отправитель
+                # сохраняет неподтверждённый хвост до следующего хода.
             else:
                 self.log(f"RX duplicate SN={seg.sn}")
         if seg.flags & FIN:

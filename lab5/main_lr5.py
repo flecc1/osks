@@ -1,4 +1,5 @@
 import time
+from collections import deque
 from tcp_lr5 import ACK, FIN, SYN, Segment, Tcp
 import queue
 import random  # ЛР3: эмуляция ошибок
@@ -929,7 +930,15 @@ class SerialApp:
                 return False
             if self.tcp_enabled.get():
                 self.tcp.mss = min(MAX_DATA_LEN, (1 << bits) - 1)
-                return self.tcp.write(data)
+                if self.tcp.closing:
+                    return False
+                accepted = self.tcp.write(data)
+                if accepted < len(data):
+                    # История ввода неизменяема. Запоминаем только координаты,
+                    # без второй копии сообщения и без ещё одного нажатия Enter.
+                    start = self.input_text.index("insert linestart")
+                    self.deferred_lines.append((start, accepted, len(data)))
+                return True
             # ЛР2: строка режется на кадры (<= 200 байт), в каждом кадре -
             # байт-стаффинг; в линию уходят байты кадра.
             mask = (1 << bits) - 1
@@ -1308,6 +1317,7 @@ class SerialApp:
     # ЛР5. Все изменения виджетов и TCP выполняет главный поток.
     def init_tcp(self):
         self.root.title("SerialLink (LR5)")
+        self.deferred_lines = deque()
         self.tcp = Tcp(self.pack_segment, self.transmit_segment,
                        self.deliver_data, self.confirm, self.update_debug)
         self.tcp_enabled = tk.BooleanVar(value=False)
@@ -1350,6 +1360,8 @@ class SerialApp:
             self.tcp_button.state(["disabled"])
             self.spd_button.state(["disabled"])
             self.tcp.close()
+            if self.tcp.state == "CLOSED":
+                self.deferred_lines.clear()  # отмена незавершённого рукопожатия
         self.redirect_to_input()
 
     def tcp_tick(self):
@@ -1372,6 +1384,7 @@ class SerialApp:
             turn = "Your turn" if self.tcp.my_turn else "Waiting for reply"
             waiting = self.tcp.outstanding
             queued = len(self.tcp.buffer) + len(self.tcp.small) - waiting
+            queued += sum(size - pos for _, pos, size in self.deferred_lines)
             state += f" | {turn} | Queued: {queued} B | Unacked: {waiting} B"
         title = f"TCP: {state} | TX history"
         if self.connection.cget("text") != title:
@@ -1380,6 +1393,17 @@ class SerialApp:
 
     def confirm(self, count):
         self.chars_sent += count
+        # ACK освободил место. Пополняем буфер до следующего вызова pump.
+        while self.deferred_lines and self.tcp.tx_free:
+            start, pos, size = self.deferred_lines[0]
+            end = min(size, pos + self.tcp.tx_free)
+            text = self.input_text.get(f"{start}+{pos}c", f"{start}+{end}c")
+            pos += self.tcp.enqueue(text.encode(ENCODING, errors="replace"))
+            if pos == size:
+                self.deferred_lines.popleft()
+            else:
+                self.deferred_lines[0] = (start, pos, size)
+                break
         self.update_debug(f"ACK: confirmed {count} bytes")
 
     def pack_segment(self, seg):

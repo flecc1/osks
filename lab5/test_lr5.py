@@ -199,14 +199,44 @@ class Link(unittest.TestCase):
             self.drain()
             self.assertEqual(self.output, [b"Hi\n", b"Hello\nHow are you?\n"])
 
+    def test_tx_limit_includes_nagle_and_unacked(self):
+        self.assertEqual(self.a.write(b"a"), 1)
+        self.drain()
+        self.assertEqual(self.a.write(b"b"*714), 714)
+        self.assertEqual(self.a.tx_free, 1)
+        self.assertEqual(self.a.write(b"cd"), 1)
+        self.assertEqual(self.a.write(b"d"), 0)
+        self.assertEqual(self.a.buffer + self.a.small, b"a" + b"b"*714 + b"c")
+        self.b.write(b"ok")
+        self.drain()
+        self.assertEqual(self.a.tx_free, 1)
+
+    def test_rx_limit_preserves_expected_number(self):
+        self.a.write(b"start")
+        self.drain()
+        start = self.b.an
+        # Искусственная перегрузка вне обычной пары эмулятора.
+        for offset in (1, 2, 3):
+            self.b.receive(Segment((start+offset)%256, self.b.sn, ACK, b"x"*179))
+        self.assertEqual(sum(len(s.data) for s in self.b.received.values()), 358)
+        self.assertEqual(self.b.an, start)
+        self.assertEqual(self.wire[-1][1].an, start)
+        self.assertEqual(self.output[1], b"start")
+
     def test_many(self):
         for seed in range(30):
             self.setUp()
             random.seed(seed)
             self.a.spd = self.b.spd = True
             msg = b'450501-' * 48 + bytes(range(256)) * 4
-            self.a.write(msg)
-            self.b.write(msg[::-1])
+            for station, data in ((self.a, msg), (self.b, msg[::-1])):
+                # Остаток хранит приложение, как в окне ввода.
+                waiting = bytearray(data[station.write(data):])
+                def refill(n, tcp=station, tail=waiting, confirm=station.confirmed):
+                    confirm(n)
+                    del tail[:tcp.enqueue(tail)]
+                    self.assertGreaterEqual(tcp.tx_free, 0)
+                station.confirmed = refill
             self.drain()
             # Разная длина сегментов требует дополнительных ходов.
             for _ in range(40):
@@ -253,6 +283,26 @@ class Link(unittest.TestCase):
             read = decode(frame, bits)
             self.assertEqual((read.sn, read.an), (255, 199))
             self.assertEqual(read.data, bytes(b & ((1 << bits)-1) for b in part.data))
+
+    @unittest.skipUnless(real_ui, "Tk and pyserial required")
+    def test_input_refill_on_ack(self):
+        root = m.tk.Tk()
+        root.withdraw()
+        app = m.SerialApp(root)
+        self.addCleanup(app.finish_close)
+        app.serial_port = Mock(bytesize=8)
+        app.serial_port.write.side_effect = len
+        app.tcp_button.invoke()
+        for line in ("Ю"*716, "ещё"):
+            app.input_text.insert("end", line)
+            app.send_line(None)
+            app.input_text.insert("end", "\n")
+        self.assertEqual(app.tcp.tx_free, 0)
+        self.assertEqual(len(app.deferred_lines), 2)
+        app.tcp.receive(Segment(88, app.tcp.pending[0].end, SYN | ACK))
+        app.tcp.receive(Segment(89, app.tcp.pending[0].end, ACK, b"ok"))
+        self.assertFalse(app.deferred_lines)
+        self.assertEqual(app.tcp.buffer, ("Ю"*537 + "\nещё\n").encode(m.ENCODING))
 
     @unittest.skipUnless(real_ui, "Tk and pyserial required")
     def test_controls(self):

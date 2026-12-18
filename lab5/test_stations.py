@@ -161,6 +161,21 @@ class Stations(unittest.TestCase):
         time.sleep(2.2)
         self.wait_for(0, lambda s,o,d,n: s == "ESTABLISHED" and "Flags=17 " not in d)
 
+    def test_input_overflow(self):
+        """Больше двух буферов, ещё две строки и Enter на точной границе."""
+        for i in (0, 1):
+            self.command(i, "tcp")
+        lines = ["Я"*1432, "вторая", "третья"]
+        expected = "".join(line + "\n" for line in lines)
+        for line in lines:
+            self.command(0, "send", line)
+        for end in range(179, len(expected), 179):
+            self.wait_for(1, lambda s,o,d,n: o == expected[:end])
+            self.command(1, "send", "OK")
+        self.wait_for(1, lambda s,o,d,n: o == expected)
+        self.command(1, "tcp")
+        self.wait_for(0, lambda s,o,d,n: s == "CLOSED" and n == len(expected))
+
     def test_spd_and_switch_off(self):
         """Перестановка, потеря, повтор, отключение TCP без выхода из программы."""
         for i in (0, 1):
