@@ -67,6 +67,7 @@ class Tcp:
         self.deadline = None
         self.fin_bytes = 0
         self.closing = self.peer_fin = False
+        self.open_ack = None
         self.sn = self.an = 0
         self.my_turn = False
         self.first_size = None
@@ -99,6 +100,7 @@ class Tcp:
 
     def start(self, state, flags):
         self.state = state
+        self.open_ack = None
         self.sn = random.randrange(256)
         self.send_control(flags)
 
@@ -264,11 +266,16 @@ class Tcp:
                     self.send_control(SYN | ACK)
                 elif seg.an == self.pending[0].end:
                     self.an = seg.end
+                    # Учебный вариант: третий ACK повторяет SN исходного SYN.
+                    self.open_ack = Segment(self.pending[0].sn, self.an, ACK)
                     self.acknowledge(seg.an)
-                    self.send_control(ACK)
+                    self.transmit(*self.pack(self.open_ack))
                     self.pump()
             elif seg.flags == SYN | ACK and self.state == "ESTABLISHED":
-                self.send_control(ACK)
+                if self.open_ack and seg.end == self.open_ack.an and seg.an == (self.open_ack.sn + 1) % 256:
+                    self.transmit(*self.pack(self.open_ack))
+                else:
+                    self.send_control(ACK)
             return
         if self.state in ("CLOSED", "SYN_SENT") or not seg.flags & ACK:
             return

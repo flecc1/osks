@@ -82,7 +82,7 @@ class Defense(unittest.TestCase):
             link.a.write(b"HELLO\n")
             expect(0, 100, 0, SYN)
             expect(1, 50, 101, SYN | ACK)
-            expect(0, 101, 51, ACK)
+            expect(0, 100, 51, ACK)
         expect(0, 101, 51, ACK, b"HELLO\n")
         self.assertFalse(link.wire)
         link.b.write(b"OK\n")

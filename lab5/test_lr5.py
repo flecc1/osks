@@ -87,12 +87,26 @@ class Link(unittest.TestCase):
                 return
         self.fail(self.logs[-10:])
 
+    def test_symbolic_handshake_retry(self):
+        with patch("tcp_lr5.random.randrange", side_effect=[73, 118]):
+            self.a.write(b"x")
+            self.assertEqual(self.step(), Segment(73, 0, SYN))
+            reply = self.step()
+        self.assertEqual(reply, Segment(118, 74, SYN | ACK))
+        self.assertEqual(self.step(), Segment(73, 119, ACK))
+        self.assertEqual(self.step(), Segment(74, 119, ACK, b"x"))
+        pending = self.a.pending
+        self.a.receive(reply)
+        self.assertEqual(self.step(), Segment(73, 119, ACK))
+        self.assertIs(self.a.pending, pending)
+        self.assertEqual(self.output[1], b"x")
+
     def test_handshake_nagle_close(self):
         with patch("tcp_lr5.random.randrange", side_effect=[255, 40]):
             self.a.write(b'a')
             self.assertEqual(self.step(), Segment(255, 0, SYN))
             self.assertEqual(self.step(), Segment(40, 0, SYN | ACK))
-            self.assertEqual(self.step(), Segment(0, 41, ACK))
+            self.assertEqual(self.step(), Segment(255, 41, ACK))
         self.a.write(b'b')
         self.a.write(b'c')
         self.assertEqual(self.a.small, b"bc")
