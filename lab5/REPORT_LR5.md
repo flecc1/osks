@@ -20,14 +20,43 @@ def write_characters(self, text):
                 return False
             if self.tcp_enabled.get():
                 self.tcp.mss = min(MAX_DATA_LEN, (1 << bits) - 1)
-                return self.tcp.write(data)
+                if self.tcp.closing:
+                    return False
+                accepted = self.tcp.write(data)
+                if accepted < len(data):
+                    # История ввода неизменяема. Запоминаем только координаты,
+                    # без второй копии сообщения и без ещё одного нажатия Enter.
+                    start = self.input_text.index("insert linestart")
+                    self.deferred_lines.append((start, accepted, len(data)))
+                return True
     ...
+```
+
+### Пополнение буфера после подтверждения
+
+```python
+def confirm(self, count):
+    self.chars_sent += count
+    # ACK освободил место. Пополняем буфер до следующего вызова pump.
+    while self.deferred_lines and self.tcp.tx_free:
+        start, pos, size = self.deferred_lines[0]
+        end = min(size, pos + self.tcp.tx_free)
+        text = self.input_text.get(f"{start}+{pos}c", f"{start}+{end}c")
+        pos += self.tcp.enqueue(text.encode(ENCODING, errors="replace"))
+        if pos == size:
+            self.deferred_lines.popleft()
+        else:
+            self.deferred_lines[0] = (start, pos, size)
+            break
+    self.update_debug(f"ACK: confirmed {count} bytes")
 ```
 
 ### Параметры и эмуляция СПД
 
 ```python
 LOSS, SWAP = 0.20, 0.30
+TX_BUFFER_SIZE = 716
+RX_BUFFER_SIZE = 358
 RTO = 5.0  # ожидание подтверждения до повтора, секунды
 TIME_WAIT_SECONDS = 2.0  # отдельный таймер завершения соединения
 
