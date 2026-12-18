@@ -181,14 +181,14 @@ class Stations(unittest.TestCase):
         for i in (0, 1):
             self.command(i, "tcp")
         self.command(0, "spd")
-        msg = "A"*179 + "B"*39
+        msg = "A"*90 + "B"*39
         self.command(0, "send", msg)
         self.wait_for(1, lambda s,o,d,n: o == msg+"\n" and "RX buffered" in d)
         self.wait_for(0, lambda s,o,d,n: "SPD swap" in d and n == 0)
         self.command(1, "send", "OK")
         self.wait_for(0, lambda s,o,d,n: o == "OK\n")
         self.command(0, "send", "test")
-        self.wait_for(0, lambda s,o,d,n: "SPD loss" in d and "Timeout: retry" in d and n == 219)
+        self.wait_for(0, lambda s,o,d,n: "SPD loss" in d and "Timeout: retry" in d and n == 130)
         self.wait_for(1, lambda s,o,d,n: o == msg+"\ntest\n")
         self.command(0, "tcp")
         for i in (0, 1):

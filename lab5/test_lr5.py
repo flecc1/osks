@@ -113,23 +113,24 @@ class Link(unittest.TestCase):
         self.assertEqual((self.a.state, self.b.state), ("CLOSED", "CLOSED"))
 
     def test_nagle_full_block(self):
+        self.a.mss = 90
         self.a.write(b"a")
         for _ in range(3):
             self.step()
-        self.a.write(b"b"*180)
+        self.a.write(b"b"*91)
         self.assertEqual(self.a.small, b"b")
-        self.assertEqual(len(self.a.buffer), 180)
+        self.assertEqual(len(self.a.buffer), 91)
         self.assertEqual(len(self.wire), 1)
         self.drain()
         for _ in range(2):
             self.b.write(b"reply")
             self.drain()
-        self.assertEqual(self.output[1], b"a"+b"b"*180)
+        self.assertEqual(self.output[1], b"a"+b"b"*91)
 
     def test_reorder(self):
         self.a.spd = True
         with patch('tcp_lr5.random.random', side_effect=[0.29, 0.21]):
-            self.a.write(b'a'*179 + b'b'*40)
+            self.a.write(b'a'*90 + b'b'*40)
             for _ in range(3):
                 self.step()
             second = self.step()
@@ -140,8 +141,8 @@ class Link(unittest.TestCase):
             self.assertFalse(self.wire)
             self.b.write(b"reply")
             self.assertEqual(self.step().an, second.end)
-        self.assertEqual(self.output[1], b'a'*179 + b'b'*40)
-        self.assertEqual(self.count[0], 219)
+        self.assertEqual(self.output[1], b'a'*90 + b'b'*40)
+        self.assertEqual(self.count[0], 130)
 
     def test_timeout_and_duplicate(self):
         self.a.spd = True
@@ -170,7 +171,7 @@ class Link(unittest.TestCase):
                 draws = [0.1 if swap else 0.9, 0.1 if loss is not None else 0.9]
                 with patch("tcp_lr5.random.random", side_effect=draws), \
                      patch("tcp_lr5.random.randrange", side_effect=[9, 50, loss]):
-                    data = b"A"*179 + b"B"*40
+                    data = b"A"*90 + b"B"*40
                     self.a.write(data)
                     self.drain()
                     if len(self.output[1]) < len(data):
@@ -202,11 +203,11 @@ class Link(unittest.TestCase):
     def test_tx_limit_includes_nagle_and_unacked(self):
         self.assertEqual(self.a.write(b"a"), 1)
         self.drain()
-        self.assertEqual(self.a.write(b"b"*714), 714)
+        self.assertEqual(self.a.write(b"b"*177), 177)
         self.assertEqual(self.a.tx_free, 1)
         self.assertEqual(self.a.write(b"cd"), 1)
         self.assertEqual(self.a.write(b"d"), 0)
-        self.assertEqual(self.a.buffer + self.a.small, b"a" + b"b"*714 + b"c")
+        self.assertEqual(self.a.buffer + self.a.small, b"a" + b"b"*177 + b"c")
         self.b.write(b"ok")
         self.drain()
         self.assertEqual(self.a.tx_free, 1)
@@ -218,7 +219,7 @@ class Link(unittest.TestCase):
         # Искусственная перегрузка вне обычной пары эмулятора.
         for offset in (1, 2, 3):
             self.b.receive(Segment((start+offset)%256, self.b.sn, ACK, b"x"*179))
-        self.assertEqual(sum(len(s.data) for s in self.b.received.values()), 358)
+        self.assertEqual(sum(len(s.data) for s in self.b.received.values()), 179)
         self.assertEqual(self.b.an, start)
         self.assertEqual(self.wire[-1][1].an, start)
         self.assertEqual(self.output[1], b"start")
@@ -293,7 +294,7 @@ class Link(unittest.TestCase):
         app.serial_port = Mock(bytesize=8)
         app.serial_port.write.side_effect = len
         app.tcp_button.invoke()
-        for line in ("Ю"*716, "ещё"):
+        for line in ("Ю"*179, "ещё"):
             app.input_text.insert("end", line)
             app.send_line(None)
             app.input_text.insert("end", "\n")
@@ -302,7 +303,7 @@ class Link(unittest.TestCase):
         app.tcp.receive(Segment(88, app.tcp.pending[0].end, SYN | ACK))
         app.tcp.receive(Segment(89, app.tcp.pending[0].end, ACK, b"ok"))
         self.assertFalse(app.deferred_lines)
-        self.assertEqual(app.tcp.buffer, ("Ю"*537 + "\nещё\n").encode(m.ENCODING))
+        self.assertEqual(app.tcp.buffer, ("\nещё\n").encode(m.ENCODING))
 
     @unittest.skipUnless(real_ui, "Tk and pyserial required")
     def test_controls(self):

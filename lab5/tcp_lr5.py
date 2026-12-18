@@ -5,8 +5,8 @@ import time
 
 FIN, SYN, ACK = 1, 2, 16
 LOSS, SWAP = 0.20, 0.30
-TX_BUFFER_SIZE = 716  # 4 × 179 байт, включая small и неподтверждённые данные
-RX_BUFFER_SIZE = 358  # 2 × 179 байт для сегментов, пришедших вне очереди
+TX_BUFFER_SIZE = 179  # один максимум сообщения, включая small и неподтверждённые данные
+RX_BUFFER_SIZE = 179  # байты для сегментов, пришедших вне очереди
 RTO = 5.0  # ожидание подтверждения до повтора, секунды
 TIME_WAIT_SECONDS = 2.0  # отдельный таймер завершения соединения
 
@@ -146,13 +146,15 @@ class Tcp:
 
         available = self.first_size or len(self.buffer)
         limit = min(self.mss, available)
+        # Для перестановки в пределах одного буфера нужны две части.
+        if self.spd:
+            limit = min(limit, (TX_BUFFER_SIZE + 1) // 2)
         self.first_size = None
         first = self.pack(Segment(self.sn, self.an, ACK, bytes(self.buffer[:limit])))
         batch = [first]
         size = len(first[0].data)
         if self.spd and available > size:
-            # В пределах одной пары AN не должен сделать полный оборот.
-            tail = bytes(self.buffer[size:min(available, 255)])
+            tail = bytes(self.buffer[size:available])
             batch.append(self.pack(Segment(first[0].end, self.an, ACK, tail)))
         self.second = batch[1] if len(batch) == 2 else None
         self.pair_end = batch[-1][0].end

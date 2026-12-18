@@ -46,11 +46,11 @@ class Defense(unittest.TestCase):
         link = self.link
         link.a.spd = True
         with patch("tcp_lr5.random.random", return_value=0.9):
-            link.a.write(b"x"*600)
+            self.assertEqual(link.a.write(b"x"*600), 179)
             for _ in range(3):
                 link.step()
-        self.assertEqual(len(link.a.buffer), 600)
-        self.assertEqual([len(x[0].data) for x in [link.a.pending, *link.a.batch]], [179, 76])
+        self.assertEqual(len(link.a.buffer), 179)
+        self.assertEqual([len(x[0].data) for x in [link.a.pending, *link.a.batch]], [90, 89])
         self.assertEqual(len(link.wire), 1)
 
     def test_03_silent_peer_and_retry(self):
@@ -143,26 +143,26 @@ class Defense(unittest.TestCase):
                     self.assertEqual(emulate_spd(pair, self.link.logs.append, rng), expected)
 
     def test_06_reorder_buffer_and_cumulative_ack(self):
-        """01:36–01:45. До заполнения пропуска Output пуст, затем AN=229."""
+        """01:36–01:45. До заполнения пропуска Output пуст, затем AN=140."""
         link = self.link
         link.a.spd = True
-        data = b"A"*179 + b"B"*40
+        data = b"A"*90 + b"B"*40
         with patch("tcp_lr5.random.randrange", side_effect=[9, 50]), \
                 patch("tcp_lr5.random.random", side_effect=[0.1, 0.8]):
             link.a.write(data)
             for _ in range(3):
                 link.step()
-        self.assertEqual(link.step().sn, 189)
-        self.assertEqual(link.b.received[189].data, data[179:])
+        self.assertEqual(link.step().sn, 100)
+        self.assertEqual(link.b.received[100].data, data[90:])
         self.assertFalse(link.output[1])
         self.assertEqual(link.step().an, 10)
         self.assertEqual(link.step().sn, 10)
         self.assertFalse(link.b.received)
         self.assertFalse(link.wire)
         link.b.write(b"ok")
-        self.assertEqual(link.step().an, 229)
+        self.assertEqual(link.step().an, 140)
         self.assertEqual(link.output[1], data)
-        self.assertEqual(link.count[0], 219)
+        self.assertEqual(link.count[0], 130)
 
     def test_07_loss_retry_and_nagle(self):
         """01:45–конец. Потеря, таймер, Нейгл и маятник."""
