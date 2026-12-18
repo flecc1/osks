@@ -423,7 +423,7 @@ def tcp_header(seg, bits):
 
 def is_tcp(frame):
     return (len(frame) >= HEAD_LEN + TAIL_LEN and
-            frame[-6] in (SYN, SYN | ACK, ACK, FIN) and
+            frame[-6] in (SYN, SYN | ACK, ACK, FIN | ACK) and
             frame[-3:] == bytes(3))
 
 
@@ -1415,8 +1415,12 @@ class SerialApp:
             return False
         self.show_frame_status(frame)
         self.history.configure(state="normal")
+        closing = not seg.data and (seg.flags & FIN or
+                                     (seg.flags == ACK and self.tcp.peer_fin))
         if self.history.index("end-1c") != "1.0":
-            self.history.insert(tk.END, " ")
+            self.history.insert(tk.END, "\n" if closing else " ")
+        if closing:
+            self.history.insert(tk.END, "[FIN+ACK] " if seg.flags & FIN else "[ACK] ")
         self.history.insert(tk.END, seg.fields(byte_to_symbol))
         self.history.see(tk.END)
         self.history.configure(state="disabled")

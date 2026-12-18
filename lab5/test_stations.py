@@ -38,6 +38,8 @@ def station(port, pipe):
             elif op == "stop":
                 app.finish_close()
                 return
+            elif op == "history":
+                pipe.send(app.history.get("1.0", "end-1c"))
             elif op == "status":
                 pipe.send((app.tcp.state, app.output_text.get("1.0", "end-1c"),
                            app.debug_text.get("1.0", "end"), app.chars_sent))
@@ -103,6 +105,29 @@ class Stations(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, (state, out, debug[-600:], sent))
             time.sleep(0.04)
 
+    def test_close_history(self):
+        def history(i):
+            self.command(i, "history")
+            pipe = self.peers[i][1]
+            self.assertTrue(pipe.poll(5))
+            return pipe.recv()
+
+        for i in (0, 1):
+            self.command(i, "tcp")
+        self.command(0, "send", "Hello")
+        self.wait_for(1, lambda s,o,d,n: o == "Hello\n")
+        before = [history(i) for i in (0, 1)]
+        self.command(0, "tcp")
+        for i in (0, 1):
+            _, _, debug, _ = self.wait_for(i, lambda s,o,d,n: s == "CLOSED")
+            lines = history(i)[len(before[i]):].strip().splitlines()
+            labels = ["[FIN+ACK]", "[ACK]"]
+            self.assertEqual([line.split()[0] for line in lines], labels[::-1] if i else labels)
+            self.assertTrue(all(line.count("SN=") == 1 for line in lines))
+            tx = [line for line in debug.splitlines() if line.startswith("TX ")][-2:]
+            self.assertEqual([int(line.split("Flags=")[1].split()[0]) for line in tx],
+                             [16, 17] if i else [17, 16])
+
     def test_ack_and_payload_turn(self):
         """кс51 и кс52. До первого Enter TCP включён на обеих станциях."""
         for i in (0, 1):
@@ -142,7 +167,7 @@ class Stations(unittest.TestCase):
         self.wait_for(1, lambda s,o,d,n: o == "Привет\nКак дела?\n")
         self.wait_for(0, lambda s,o,d,n: o == "OK\n" and n == 7)
         self.command(1, "close")
-        self.wait_for(0, lambda s,o,d,n: s == "CLOSED" and d.count("Flags=1 ") == 2)
+        self.wait_for(0, lambda s,o,d,n: s == "CLOSED" and d.count("Flags=17 ") == 2)
         server = self.peers[1][0]
         server.join(4)
         self.assertEqual(server.exitcode, 0)
@@ -159,7 +184,7 @@ class Stations(unittest.TestCase):
         server.join(3)
         self.assertFalse(server.is_alive())
         time.sleep(2.2)
-        self.wait_for(0, lambda s,o,d,n: s == "ESTABLISHED" and "Flags=1 " not in d)
+        self.wait_for(0, lambda s,o,d,n: s == "ESTABLISHED" and "Flags=17 " not in d)
 
     def test_input_overflow(self):
         """Больше двух буферов, ещё две строки и Enter на точной границе."""
@@ -192,7 +217,7 @@ class Stations(unittest.TestCase):
         self.wait_for(1, lambda s,o,d,n: o == msg+"\ntest\n")
         self.command(0, "tcp")
         for i in (0, 1):
-            self.wait_for(i, lambda s,o,d,n: s == "CLOSED" and d.count("Flags=1 ") == 2)
+            self.wait_for(i, lambda s,o,d,n: s == "CLOSED" and d.count("Flags=17 ") == 2)
             self.assertTrue(self.peers[i][0].is_alive())
 
 

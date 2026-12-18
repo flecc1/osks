@@ -130,7 +130,7 @@ class Tcp:
         if not self.buffer:
             if self.closing:
                 self.state = "LAST_ACK" if self.peer_fin else "FIN_WAIT_1"
-                self.send_control(FIN)
+                self.send_control(FIN | ACK)
                 return True
             return False
 
@@ -199,7 +199,7 @@ class Tcp:
         self.fin_bytes = len(self.buffer)
         self.sn = end
         self.state = "LAST_ACK" if self.peer_fin else "FIN_WAIT_1"
-        self.send_control(FIN)
+        self.send_control(FIN | ACK)
 
     def tick(self):
         if self.pending and self.deadline is not None and self.clock() >= self.deadline:
@@ -277,10 +277,9 @@ class Tcp:
                 else:
                     self.send_control(ACK)
             return
-        if self.state in ("CLOSED", "SYN_SENT") or seg.flags not in (ACK, FIN):
+        if self.state in ("CLOSED", "SYN_SENT") or not seg.flags & ACK:
             return
-        if seg.flags == ACK:
-            self.acknowledge(seg.an)
+        self.acknowledge(seg.an)
         if self.state == "SYN_RCVD":
             return
         distance = 0
@@ -315,16 +314,7 @@ class Tcp:
                     self.state = "CLOSING"
                 else:
                     self.state = "CLOSE_WAIT"
-            if self.pending and self.pending[0].data:
-                # FIN не подтверждает данные. ACK отправляем с очередным SN.
-                end = self.pair_end if self.swapped and not self.batch else self.pending[0].end
-                self.transmit(*self.pack(Segment(end, self.an, ACK)))
-                self.finish_if_ready()
-                if self.state == "CLOSE_WAIT" and self.deadline is None:
-                    # При наличии очереди запрашиваем ACK повтором до её отправки.
-                    self.transmit(*self.pending)
-            else:
-                self.send_control(ACK)
+            self.send_control(ACK)
         # Обычный ACK уйдёт с ответным текстом. При пропуске нужен прежний
         # AN немедленно. После FIN ответных данных может больше не быть.
         if seg.data and (distance != 0 or self.state.startswith("FIN_WAIT")):

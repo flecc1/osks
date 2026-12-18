@@ -96,9 +96,9 @@ class Defense(unittest.TestCase):
         self.assertEqual((link.a.state, link.b.state), ("ESTABLISHED",)*2)
         self.assertFalse(link.wire)
         link.b.close()
-        expect(1, 54, 107, FIN)
+        expect(1, 54, 107, FIN | ACK)
         expect(0, 107, 55, ACK)
-        expect(0, 107, 55, FIN)
+        expect(0, 107, 55, FIN | ACK)
         expect(1, 55, 108, ACK)
         self.assertEqual((link.a.state, link.b.state), ("TIME_WAIT",)*2)
         link.now += 2*RTO
