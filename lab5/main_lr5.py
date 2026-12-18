@@ -423,7 +423,7 @@ def tcp_header(seg, bits):
 
 def is_tcp(frame):
     return (len(frame) >= HEAD_LEN + TAIL_LEN and
-            frame[-6] in (SYN, SYN | ACK, ACK, FIN | ACK) and
+            frame[-6] in (SYN, SYN | ACK, ACK, FIN) and
             frame[-3:] == bytes(3))
 
 

@@ -142,7 +142,7 @@ class Stations(unittest.TestCase):
         self.wait_for(1, lambda s,o,d,n: o == "Привет\nКак дела?\n")
         self.wait_for(0, lambda s,o,d,n: o == "OK\n" and n == 7)
         self.command(1, "close")
-        self.wait_for(0, lambda s,o,d,n: s == "CLOSED" and d.count("Flags=17 ") == 2)
+        self.wait_for(0, lambda s,o,d,n: s == "CLOSED" and d.count("Flags=1 ") == 2)
         server = self.peers[1][0]
         server.join(4)
         self.assertEqual(server.exitcode, 0)
@@ -159,7 +159,7 @@ class Stations(unittest.TestCase):
         server.join(3)
         self.assertFalse(server.is_alive())
         time.sleep(2.2)
-        self.wait_for(0, lambda s,o,d,n: s == "ESTABLISHED" and "Flags=17 " not in d)
+        self.wait_for(0, lambda s,o,d,n: s == "ESTABLISHED" and "Flags=1 " not in d)
 
     def test_input_overflow(self):
         """Больше двух буферов, ещё две строки и Enter на точной границе."""
@@ -192,7 +192,7 @@ class Stations(unittest.TestCase):
         self.wait_for(1, lambda s,o,d,n: o == msg+"\ntest\n")
         self.command(0, "tcp")
         for i in (0, 1):
-            self.wait_for(i, lambda s,o,d,n: s == "CLOSED" and d.count("Flags=17 ") == 2)
+            self.wait_for(i, lambda s,o,d,n: s == "CLOSED" and d.count("Flags=1 ") == 2)
             self.assertTrue(self.peers[i][0].is_alive())
 
 

@@ -120,7 +120,7 @@ class Link(unittest.TestCase):
         self.drain()
         self.a.close()
         self.assertEqual([self.step().flags for _ in range(4)],
-                         [FIN | ACK, ACK, FIN | ACK, ACK])
+                         [FIN, ACK, FIN, ACK])
         self.now += 3
         self.a.tick()
         self.b.tick()
@@ -140,6 +140,26 @@ class Link(unittest.TestCase):
             self.b.write(b"reply")
             self.drain()
         self.assertEqual(self.output[1], b"a"+b"b"*91)
+
+    def test_fin_without_ack(self):
+        for queued in (False, True):
+            self.setUp()
+            self.a.write(b"hello")
+            self.drain()
+            if queued:
+                self.a.write(b"next")
+            self.b.close()
+            self.assertEqual(self.step().flags, FIN)
+            self.assertEqual(self.count[0], 0)
+            self.assertEqual(self.step().flags, ACK)
+            if not queued:
+                self.assertEqual(self.step().flags, FIN)
+                self.assertEqual(self.step().flags, ACK)
+                self.assertFalse(self.wire)
+            self.drain()
+            self.assertEqual(self.output[1], b"hellonext" if queued else b"hello")
+            self.assertEqual(self.count[0], len(self.output[1]))
+            self.assertEqual((self.a.state, self.b.state), ("TIME_WAIT",)*2)
 
     def test_reorder(self):
         self.a.spd = True
@@ -284,7 +304,7 @@ class Link(unittest.TestCase):
         for flags, expected in [(SYN, "SYN=1,ACK=0,FIN=0"),
                                 (SYN | ACK, "SYN=1,ACK=1,FIN=0"),
                                 (ACK, "SYN=0,ACK=1,FIN=0"),
-                                (FIN | ACK, "SYN=0,ACK=1,FIN=1")]:
+                                (FIN, "SYN=0,ACK=0,FIN=1")]:
             seg = Segment(65, 0, flags)
             self.assertEqual(seg.fields(m.byte_to_symbol), "SN=A,AN=?,SYN=?,ACK=?,FIN=?")
             self.assertEqual(seg.debug_fields(),
