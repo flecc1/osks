@@ -118,12 +118,16 @@ class Stations(unittest.TestCase):
         self.wait_for(1, lambda s,o,d,n: o == "Hello\n")
         before = [history(i) for i in (0, 1)]
         self.command(0, "tcp")
+        for i, state in enumerate(("FIN_WAIT_2", "CLOSE_WAIT")):
+            self.wait_for(i, lambda s,o,d,n: s == state)
+            self.assertEqual(history(i)[len(before[i]):].count("SN="), 1)
+        self.command(1, "tcp")
         for i in (0, 1):
             _, _, debug, _ = self.wait_for(i, lambda s,o,d,n: s == "CLOSED")
-            lines = history(i)[len(before[i]):].strip().splitlines()
-            labels = ["[FIN+ACK]", "[ACK]"]
-            self.assertEqual([line.split()[0] for line in lines], labels[::-1] if i else labels)
-            self.assertTrue(all(line.count("SN=") == 1 for line in lines))
+            entries = history(i)[len(before[i]):]
+            self.assertEqual(entries.count(" SN="), 2)
+            self.assertNotIn("[", entries)
+            self.assertNotIn("\n", entries)
             tx = [line for line in debug.splitlines() if line.startswith("TX ")][-2:]
             self.assertEqual([int(line.split("Flags=")[1].split()[0]) for line in tx],
                              [16, 17] if i else [17, 16])
@@ -167,6 +171,8 @@ class Stations(unittest.TestCase):
         self.wait_for(1, lambda s,o,d,n: o == "Привет\nКак дела?\n")
         self.wait_for(0, lambda s,o,d,n: o == "OK\n" and n == 7)
         self.command(1, "close")
+        self.wait_for(0, lambda s,o,d,n: s == "CLOSE_WAIT")
+        self.command(0, "tcp")
         self.wait_for(0, lambda s,o,d,n: s == "CLOSED" and d.count("Flags=17 ") == 2)
         server = self.peers[1][0]
         server.join(4)
@@ -199,6 +205,8 @@ class Stations(unittest.TestCase):
             self.command(1, "send", "OK")
         self.wait_for(1, lambda s,o,d,n: o == expected)
         self.command(1, "tcp")
+        self.wait_for(0, lambda s,o,d,n: s == "CLOSE_WAIT")
+        self.command(0, "tcp")
         self.wait_for(0, lambda s,o,d,n: s == "CLOSED" and n == len(expected))
 
     def test_spd_and_switch_off(self):
@@ -216,6 +224,8 @@ class Stations(unittest.TestCase):
         self.wait_for(0, lambda s,o,d,n: "SPD loss" in d and "Timeout: retry" in d and n == 130)
         self.wait_for(1, lambda s,o,d,n: o == msg+"\ntest\n")
         self.command(0, "tcp")
+        self.wait_for(1, lambda s,o,d,n: s == "CLOSE_WAIT")
+        self.command(1, "tcp")
         for i in (0, 1):
             self.wait_for(i, lambda s,o,d,n: s == "CLOSED" and d.count("Flags=17 ") == 2)
             self.assertTrue(self.peers[i][0].is_alive())

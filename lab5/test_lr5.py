@@ -119,8 +119,15 @@ class Link(unittest.TestCase):
         self.assertEqual(self.step().data, b'bc')
         self.drain()
         self.a.close()
-        self.assertEqual([self.step().flags for _ in range(4)],
-                         [FIN | ACK, ACK, FIN | ACK, ACK])
+        self.assertEqual([self.step().flags for _ in range(2)], [FIN | ACK, ACK])
+        self.assertFalse(self.wire)
+        self.now += 60
+        self.a.tick()
+        self.b.tick()
+        self.assertEqual((self.a.state, self.b.state), ("FIN_WAIT_2", "CLOSE_WAIT"))
+        self.assertFalse(self.wire)
+        self.b.close()
+        self.assertEqual([self.step().flags for _ in range(2)], [FIN | ACK, ACK])
         self.now += 3
         self.a.tick()
         self.b.tick()
@@ -192,6 +199,8 @@ class Link(unittest.TestCase):
                         self.b.write(b"ok")
                         self.drain()
                     self.a.close()
+                    self.drain()
+                    self.b.close()
                     self.drain()
                     self.assertEqual(self.output[1], data)
                     self.assertEqual(self.count[0], len(data))
@@ -267,6 +276,8 @@ class Link(unittest.TestCase):
             self.assertEqual(self.output[0][:len(msg)], msg[::-1], seed)
             self.assertEqual(self.output[1][:len(msg)], msg, seed)
             self.a.close()
+            self.drain()
+            self.b.close()
             self.drain()
             self.assertEqual(self.count, list(map(len, reversed(self.output))))
 

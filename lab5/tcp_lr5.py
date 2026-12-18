@@ -307,7 +307,7 @@ class Tcp:
         if seg.flags & FIN:
             if seg.sn == self.an and not self.peer_fin:
                 self.an = seg.end
-                self.peer_fin = self.closing = True
+                self.peer_fin = True  # Свой FIN отправляем только после локального close().
                 if self.state == "FIN_WAIT_2":
                     self.time_wait()
                 elif self.state == "FIN_WAIT_1":
