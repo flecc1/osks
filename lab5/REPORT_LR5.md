@@ -55,8 +55,8 @@ def confirm(self, count):
 
 ```python
 LOSS, SWAP = 0.20, 0.30
-TX_BUFFER_SIZE = 716
-RX_BUFFER_SIZE = 358
+TX_BUFFER_SIZE = 179
+RX_BUFFER_SIZE = 179
 RTO = 5.0  # ожидание подтверждения до повтора, секунды
 TIME_WAIT_SECONDS = 2.0  # отдельный таймер завершения соединения
 
