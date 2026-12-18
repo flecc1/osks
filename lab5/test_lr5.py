@@ -91,17 +91,17 @@ class Link(unittest.TestCase):
         with patch("tcp_lr5.random.randrange", side_effect=[255, 40]):
             self.a.write(b'a')
             self.assertEqual(self.step(), Segment(255, 0, SYN))
-            self.assertEqual(self.step(), Segment(40, 0, SYN | ACK))
-            self.assertEqual(self.step(), Segment(0, 41, ACK))
+            self.assertEqual(self.step(), Segment(40, 255, SYN | ACK))
+            self.assertEqual(self.step(), Segment(255, 40, ACK))
         self.a.write(b'b')
         self.a.write(b'c')
         self.assertEqual(self.a.small, b"bc")
         self.assertEqual(len(self.wire), 1)
         self.assertEqual(self.step().data, b'a')
-        self.assertEqual(self.b.an, 1)
+        self.assertEqual(self.b.an, 0)
         self.assertFalse(self.wire)
         self.b.write(b"reply")
-        self.assertEqual(self.step().an, 1)
+        self.assertEqual(self.step().an, 0)
         self.assertEqual(self.step().data, b'bc')
         self.drain()
         self.a.close()
@@ -272,7 +272,7 @@ class Link(unittest.TestCase):
                                 (ACK, "SYN=0,ACK=1,FIN=0"),
                                 (FIN | ACK, "SYN=0,ACK=1,FIN=1")]:
             seg = Segment(65, 0, flags)
-            self.assertEqual(seg.fields(m.byte_to_symbol), "SN=A,AN=?," + expected)
+            self.assertEqual(seg.fields(m.byte_to_symbol), "SN=A,AN=?,SYN=?,ACK=?,FIN=?")
             self.assertEqual(seg.debug_fields(),
                              f"SN=65,AN=0,{expected} Flags={flags} DataLen=0")
 
@@ -318,7 +318,7 @@ class Link(unittest.TestCase):
         for seg in (Segment(65, 0, SYN), Segment(66, 67, ACK)):
             app.transmit_segment(*app.pack_segment(seg))
         self.assertEqual(app.history.get("1.0", "end-1c"),
-                         "SN=A,AN=?,SYN=1,ACK=0,FIN=0 SN=B,AN=C,SYN=0,ACK=1,FIN=0")
+                         "SN=A,AN=?,SYN=?,ACK=?,FIN=? SN=B,AN=C,SYN=?,ACK=?,FIN=?")
         app.spd_button.invoke()
         self.assertTrue(app.tcp.spd)
         app.tcp_button.invoke()

@@ -20,14 +20,14 @@ class Segment:
 
     @property
     def end(self):
-        return (self.sn + len(self.data) + bool(self.flags & (SYN | FIN))) % 256
+        return (self.sn + len(self.data) + bool(self.flags & FIN)) % 256
 
     def fields(self, symbol):
-        # SN и AN — байты, каждый флаг — один бит с символом 0 или 1.
+        # History и Debug используют разные преобразования всех пяти полей.
         return (f"SN={symbol(self.sn)},AN={symbol(self.an)},"
-                f"SYN={int(bool(self.flags & SYN))},"
-                f"ACK={int(bool(self.flags & ACK))},"
-                f"FIN={int(bool(self.flags & FIN))}")
+                f"SYN={symbol(int(bool(self.flags & SYN)))},"
+                f"ACK={symbol(int(bool(self.flags & ACK)))},"
+                f"FIN={symbol(int(bool(self.flags & FIN)))}")
 
     def debug_fields(self):
         return f"{self.fields(str)} Flags={self.flags} DataLen={len(self.data)}"

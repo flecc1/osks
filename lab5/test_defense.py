@@ -81,12 +81,12 @@ class Defense(unittest.TestCase):
         with patch("tcp_lr5.random.randrange", side_effect=[100, 50]):
             link.a.write(b"HELLO\n")
             expect(0, 100, 0, SYN)
-            expect(1, 50, 101, SYN | ACK)
-            expect(0, 101, 51, ACK)
-        expect(0, 101, 51, ACK, b"HELLO\n")
+            expect(1, 50, 100, SYN | ACK)
+            expect(0, 100, 50, ACK)
+        expect(0, 100, 50, ACK, b"HELLO\n")
         self.assertFalse(link.wire)
         link.b.write(b"OK\n")
-        expect(1, 51, 107, ACK, b"OK\n")
+        expect(1, 50, 106, ACK, b"OK\n")
         self.assertFalse(link.wire)
         self.assertEqual(link.count, [6, 0])
         self.assertEqual(link.output, [b"OK\n", b"HELLO\n"])
@@ -96,10 +96,10 @@ class Defense(unittest.TestCase):
         self.assertEqual((link.a.state, link.b.state), ("ESTABLISHED",)*2)
         self.assertFalse(link.wire)
         link.b.close()
-        expect(1, 54, 107, FIN | ACK)
-        expect(0, 107, 55, ACK)
-        expect(0, 107, 55, FIN | ACK)
-        expect(1, 55, 108, ACK)
+        expect(1, 53, 106, FIN | ACK)
+        expect(0, 106, 54, ACK)
+        expect(0, 106, 54, FIN | ACK)
+        expect(1, 54, 107, ACK)
         self.assertEqual((link.a.state, link.b.state), ("TIME_WAIT",)*2)
         link.now += 2*RTO
         link.a.tick()
@@ -147,7 +147,7 @@ class Defense(unittest.TestCase):
         link = self.link
         link.a.spd = True
         data = b"A"*90 + b"B"*40
-        with patch("tcp_lr5.random.randrange", side_effect=[9, 50]), \
+        with patch("tcp_lr5.random.randrange", side_effect=[10, 50]), \
                 patch("tcp_lr5.random.random", side_effect=[0.1, 0.8]):
             link.a.write(data)
             for _ in range(3):
